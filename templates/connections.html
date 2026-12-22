@@ -1,0 +1,58 @@
+{% extends "base.html" %}{% load ui %}
+{% block title %}Подключения{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Подключения</h1><p>Свяжите кабинет с одним или несколькими филиалами YCLIENTS.</p></div></div>
+{% if branches %}
+<section class="panel connections">
+{% for c in branches %}<div class="connected">
+<div class="yc-mark">Y</div><div class="grow"><h3>{{c.title}} {% if branch.pk == c.pk %}<span class="pill green">Выбран</span>{% endif %}</h3>
+<small>№ {{c.company}} · {% if c.mode == "jwt" %}JWT приложения{% elif c.mode == "market" %}Маркетплейс{% else %}Вход по логину{% endif %} · {{c.checked|date:"d.m.Y H:i"}}</small>
+{% if c.state == "active" %}<div class="grants">{% for grant in c.grants %}<span>{% icon 'check' 14 %} {{grant}}</span>{% empty %}Только просмотр{% endfor %}</div>{% else %}<span class="pill warn">Подключение приостановлено</span>{% endif %}
+</div>
+<div class="actions">
+{% if c.state == "active" %}
+{% if branch.pk != c.pk %}<form action="/app/branch/" method="post">{% csrf_token %}<button class="btn" name="connection" value="{{c.id}}">Выбрать</button></form>{% endif %}
+<form method="post" data-once>{% csrf_token %}<input type="hidden" name="connection" value="{{c.id}}"><button class="btn" name="action" value="check">{% icon "refresh" 15 %}Проверить</button></form>{% endif %}
+<form method="post" data-confirm="Отключить филиал «{{c.title}}»? Токен будет удалён из Updater. Открытые черновики закроются, новые записи остановятся.">{% csrf_token %}<input type="hidden" name="connection" value="{{c.id}}"><button class="plain danger" name="action" value="disable">Отключить</button></form></div>
+</div>{% endfor %}
+</section>
+{% endif %}
+<div class="import-grid connect-grid">
+<section class="panel">
+  <h2>{% if companies %}Выберите филиал{% elif second %}Проверка YCLIENTS{% else %}Подключить филиал{% endif %}</h2>
+  {% if companies %}
+  <p>Получили список доступных филиалов. Выберите один для подключения.</p>
+  <form method="post" class="stack" data-once>{% csrf_token %}<label>Филиал<select required name="company">{% for id,name in companies.items %}<option value="{{id}}">{{name}} · № {{id}}</option>{% endfor %}</select></label>
+  <button class="btn primary large" name="action" value="choose">Подключить</button>
+  <button class="plain center" name="action" value="reset" formnovalidate>Сменить аккаунт</button></form>
+  {% else %}
+    {% if not second %}<div class="segments" aria-label="Способ подключения">
+      {% if has_login %}<button data-tab="password" aria-pressed="{% if jwt_first %}false{% else %}true{% endif %}">Логин и пароль</button>{% endif %}
+      <button data-tab="jwt" aria-pressed="{% if jwt_first %}true{% else %}false{% endif %}">JWT приложения</button>
+    </div>{% endif %}
+    {% if has_login %}
+    <form method="post" class="stack" id="password" data-tabpanel data-once {% if jwt_first and not second %}hidden{% endif %}>{% csrf_token %}
+      {% if second %}<p>Введите код YCLIENTS и повторите данные входа. Пароль не сохраняется.</p>{% endif %}
+      <label>Логин YCLIENTS<input name="login" required maxlength="254" autocomplete="username" placeholder="Телефон или почта"></label>
+      <label>Пароль YCLIENTS<input type="password" required name="password" maxlength="1024" autocomplete="current-password"></label>
+      {% if second %}<label>Код YCLIENTS<input name="second" inputmode="numeric" pattern="[0-9]{4,10}" autocomplete="one-time-code" required></label>{% endif %}
+      <button class="btn primary large" name="action" value="login">Продолжить {% icon 'right' 19 %}</button>
+      {% if second %}<button class="plain center" name="action" value="reset" formnovalidate>Начать заново</button>{% else %}<small>Пароль передаётся в YCLIENTS только для входа. Этот способ доступен до отключения прежней схемы авторизации.</small>{% endif %}
+    </form>{% endif %}
+    {% if not second %}<form method="post" class="stack" id="jwt" data-tabpanel data-once {% if not jwt_first %}hidden{% endif %}>{% csrf_token %}
+      <label>ID филиала<input name="company" required inputmode="numeric" pattern="[1-9][0-9]{0,14}" placeholder="Номер из адреса филиала"></label>
+      <label>JWT приложения<input type="password" required name="token" autocomplete="off" placeholder="Вставьте токен приложения"></label>
+      <button class="btn primary large" name="action" value="jwt">Проверить и подключить {% icon "right" 18 %}</button>
+      <small>Нужен токен приложения из раздела «Мои приложения» → «API-токены» в кабинете разработчика. Не передавайте токен в поддержку.</small>
+    </form>{% endif %}
+  {% endif %}
+  {% if market_url %}<a class="btn wide spaced" href="{{market_url}}">Открыть в маркетплейсе {% icon 'external' 16 %}</a>{% endif %}
+</section>
+<aside class="guide panel">
+  <h2>Права в YCLIENTS</h2>
+  <div class="guide-item">{% icon 'price' %}<div><b>Для прайсов</b><p>Просмотр товаров и изменение цены продажи или себестоимости.</p></div></div>
+  <div class="guide-item">{% icon 'box' %}<div><b>Для накладных</b><p>Доступ к складу, создание операций прихода и при необходимости новых товаров.</p></div></div>
+  <div class="guide-item">{% icon 'lock' %}<div><b>Данные подключения</b><p>Токен хранится в зашифрованном виде. Отключить филиал можно в любой момент.</p></div></div>
+</aside>
+</div>
+{% endblock %}

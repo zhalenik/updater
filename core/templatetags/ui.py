@@ -1,0 +1,49 @@
+from django import template
+from django.utils.html import format_html
+
+register = template.Library()
+
+
+@register.simple_tag
+def icon(name, size=20):
+    return format_html(
+        '<svg width="{}" height="{}" class="icon" aria-hidden="true"><use href="#i-{}"></use></svg>',
+        size,
+        size,
+        name,
+    )
+
+
+@register.filter
+def status(value):
+    return {
+        "user.login": "Вход",
+        "user.logout": "Выход",
+        "user.registered": "Регистрация",
+        "connection.active": "Филиал подключён",
+        "connection.disabled": "Филиал отключён",
+        "connection.checked": "Доступ проверен",
+        "connection.error": "Ошибка подключения",
+        "run.upload": "Загрузка файла",
+        "upload.invalid": "Ошибка чтения",
+        "run.review": "Сверка",
+        "run.queued": "Запуск",
+        "run.done": "Готово",
+        "run.failed": "Ошибка",
+        "run.uncertain": "Нужна проверка",
+        "run.cancelled": "Отмена",
+        "run.partial": "Частично",
+        "run.expired": "Срок истёк",
+        "support.message": "Обращение",
+        "support.reply": "Ответ",
+        "support.close": "Обращение закрыто",
+        "sms.sent": "Запрос SMS",
+        "sms.error": "Ошибка SMS",
+        "smtp.sent": "Письмо отправлено",
+        "smtp.error": "Ошибка SMTP",
+        "billing.simulated": "Продление",
+        "branch.selected": "Выбор филиала",
+        "market.frozen": "Заморозка",
+        "market.uninstalled": "Отключение",
+        "system.error": "Ошибка приложения",
+    }.get(value, value)

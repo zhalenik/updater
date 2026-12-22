@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% load ui static %}
+{% block title %}{{run.get_kind_display}} · {{run.filename}}{% endblock %}
+{% block head %}<script defer src="{% static 'run.js' %}"></script>{% endblock %}
+{% block content %}
+<div id="job" data-job="{{run.pk}}" data-branch="{{run.branch}}" data-kind="{{run.kind}}">
+  <a href="/app/history/" class="muted link">{% icon 'back' 16 %} История запусков</a>
+  <div class="page-head run-title">
+    <div><h1>{{run.get_kind_display}}</h1>
+    <div class="row-sub"><span>{% icon 'file' 16 %}{{run.filename}}</span><span>{% icon 'branch' 16 %}{{run.branch}}</span><span>{{run.created|date:"d.m.Y · H:i"}} МСК</span><span>№ {{run.pk|stringformat:"s"|slice:":8"}}</span></div></div>
+    <div class="actions" id="head-actions"></div>
+  </div>
+  <div id="run-error" role="alert" hidden class="notice error"></div>
+  <div id="run-main"><div class="empty panel"><div class="spinner"></div><h2>Открываем запуск</h2><noscript>Для просмотра включите JavaScript.</noscript></div></div>
+  <div id="list" hidden>
+    <div class="row table-top"><div id="tabs" class="tabs"></div><label class="search">{% icon "search" 17 %}<input type="search" id="query" placeholder="Товар, код, строка" aria-label="Поиск товара"></label></div>
+    <div id="bulk"></div>
+    <div id="rows"></div>
+    <div class="pager" id="pages"></div>
+  </div>
+  <div id="actionbar" hidden></div>
+</div>
+<dialog id="mapping" class="large-dialog" aria-label="Сопоставление столбцов"></dialog>
+<dialog id="row-dialog" class="edit-dialog" aria-label="Проверка товара"></dialog>
+<dialog id="warehouse" aria-label="Склад и накладная"></dialog>
+<dialog id="approve" aria-label="Подтверждение записи"></dialog>
+{% endblock %}

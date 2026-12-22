@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% load ui %}
+{% block title %}Мой профиль{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Мой профиль</h1><p>Кабинет создан {{account.created|date:"j E Y"}}</p></div>
+<form method="post" action="/logout/">{% csrf_token %}<button class="btn">{% icon "logout" 16 %}Выйти</button></form></div>
+<div class="equal-grid"><section class="panel"><h2>Личные данные</h2><form class="stack spaced" method="post">{% csrf_token %}<label>Телефон<input value="{{user.username}}" readonly></label><label>Имя в кабинете<input name="name" maxlength="80" placeholder="Как к вам обращаться" value="{{account.display_name}}"></label><button class="btn primary">Сохранить</button></form></section>
+<section class="panel"><h2>Документы</h2><p>Редакции, с которыми вы ознакомились при регистрации.</p>{% for d in docs %}<a class="doc" href="/legal/{{d.document}}/?version={{d.version}}">{% icon 'file' 18 %}{% if d.document == 'consent' %}Согласие на обработку данных{% elif d.document == 'terms' %}Пользовательское соглашение{% else %}Политика обработки данных{% endif %} {% icon "next" 16 %}</a>{% endfor %}</section></div>
+<section class="section"><h2>Последние события</h2><div class="table-wrap panel"><table><tbody>{% for e in events %}<tr><td>{{e.created|date:"d.m.Y H:i"}}</td><td>{{e.code|status}}</td><td>{{e.details}}</td></tr>{% empty %}<tr><td>Событий пока нет.</td></tr>{% endfor %}</tbody></table></div></section>
+{% endblock %}

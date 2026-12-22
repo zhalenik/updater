@@ -1,0 +1,5 @@
+{% load ui %}{% if page.paginator.num_pages > 1 %}<div class="pager">
+<span>{{page.start_index}}–{{page.end_index}} из {{page.paginator.count}}</span>
+<div class="actions">{% if page.has_previous %}<a class="btn" href="?{{query}}&amp;page={{page.previous_page_number}}" aria-label="Назад">{% icon "back" 17 %}</a>{% endif %}
+<span>{{page.number}} / {{page.paginator.num_pages}}</span>
+{% if page.has_next %}<a class="btn" href="?{{query}}&amp;page={{page.next_page_number}}" aria-label="Далее">{% icon "right" 17 %}</a>{% endif %}</div></div>{% endif %}

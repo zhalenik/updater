@@ -1,0 +1,143 @@
+# Replace REVISION_SHA with the full verified git SHA before installing this custom app.
+x-runtime: &runtime
+  image: ghcr.io/zhalenik/updater/suite:REVISION_SHA
+  pull_policy: never
+  read_only: true
+  restart: unless-stopped
+  user: "10251:10251"
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  pids_limit: 64
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=96m,mode=1777
+  logging:
+    driver: json-file
+    options:
+      max-size: "5m"
+      max-file: "3"
+x-backend: &backend
+  <<: *runtime
+  environment:
+    UPDATER_CONFIG: /run/updater/settings.json
+    POSTGRES_HOST: updater-db
+    PARSER_URL: http://updater-parser:8081
+  networks: [store, outbound]
+  stop_grace_period: 65s
+  depends_on:
+    updater-web:
+      condition: service_healthy
+services:
+  updater-db:
+    image: postgres:16-alpine
+    pull_policy: if_not_present
+    restart: unless-stopped
+    mem_limit: 512m
+    shm_size: 128m
+    pids_limit: 100
+    networks: [store]
+    security_opt:
+      - no-new-privileges:true
+    command: ["postgres", "-c", "max_connections=48", "-c", "shared_buffers=96MB", "-c", "log_min_error_statement=panic", "-c", "log_parameter_max_length_on_error=0"]
+    environment:
+      POSTGRES_DB: updater
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/updater/root_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - /mnt/ssd-pool/apps-data/updater/postgres:/var/lib/postgresql/data
+      - /mnt/ssd-pool/apps-data/updater/init-db.sh:/docker-entrypoint-initdb.d/10-init-db.sh:ro
+      - /mnt/ssd-pool/apps-data/updater/keys/db_root:/run/updater/root_password:ro
+      - /mnt/ssd-pool/apps-data/updater/keys/db_app:/run/updater/app_password:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "updater"]
+      interval: 8s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+  updater-parser:
+    <<: *runtime
+    command: [parser]
+    mem_limit: 620m
+    cpus: 1.0
+    networks: [parsing]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; assert u.urlopen('http://127.0.0.1:8081/health/',timeout=3).status==200"]
+      interval: 25s
+      timeout: 5s
+      retries: 3
+  updater-web:
+    <<: *backend
+    command: [web]
+    mem_limit: 1100m
+    cpus: 2.0
+    networks: [store, outbound, parsing, http]
+    depends_on:
+      updater-db:
+        condition: service_healthy
+      updater-parser:
+        condition: service_healthy
+    volumes:
+      - /mnt/ssd-pool/apps-data/updater/keys/web.json:/run/updater/settings.json:ro
+    healthcheck:
+      test: ["CMD", "/entrypoint.sh", "health"]
+      interval: 12s
+      timeout: 6s
+      retries: 5
+      start_period: 45s
+  updater-worker:
+    <<: *backend
+    command: [worker]
+    mem_limit: 896m
+    cpus: 1.5
+    volumes:
+      - /mnt/ssd-pool/apps-data/updater/keys/worker.json:/run/updater/settings.json:ro
+  updater-mail:
+    <<: *backend
+    command: [mail]
+    mem_limit: 256m
+    cpus: 0.6
+    volumes:
+      - /mnt/ssd-pool/apps-data/updater/keys/mail.json:/run/updater/settings.json:ro
+  updater-edge:
+    image: nginx:alpine
+    pull_policy: if_not_present
+    restart: unless-stopped
+    read_only: true
+    mem_limit: 100m
+    pids_limit: 24
+    user: "101:101"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,nodev,size=48m,mode=1777
+    entrypoint: [nginx, "-g", "daemon off;"]
+    depends_on:
+      updater-web:
+        condition: service_healthy
+    volumes:
+      - /mnt/ssd-pool/apps-data/updater/edge.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      http: {}
+      npm:
+        aliases: [updater-edge]
+    ports:
+      - "127.0.0.1:31306:31306"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:31306/health/"]
+      interval: 25s
+      timeout: 5s
+      retries: 3
+networks:
+  store:
+    internal: true
+  parsing:
+    internal: true
+  http:
+    internal: true
+  outbound: {}
+  npm:
+    external: true
+    name: ix-nginx-proxy-manager_default

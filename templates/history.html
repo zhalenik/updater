@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% load ui %}
+{% block title %}История{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>История</h1><p>Запусков — {{page.paginator.count}}. Успешно обработано позиций — {{completed}}.</p></div><a class="btn primary" href="/app/">{% icon 'plus' 18 %}Новая загрузка</a></div>
+<form class="filters">
+  <label class="search">{% icon "search" 18 %}<input name="q" value="{{request.GET.q}}" placeholder="Файл или накладная" aria-label="Поиск"></label>
+  <select name="kind" aria-label="Операция"><option value="">Все операции</option>{% for k,v in kinds %}<option value="{{k}}" {% if request.GET.kind == k %}selected{% endif %}>{{v}}</option>{% endfor %}</select>
+  <select name="status" aria-label="Статус"><option value="">Все статусы</option>{% for k,v in states %}<option value="{{k}}" {% if request.GET.status == k %}selected{% endif %}>{{v}}</option>{% endfor %}</select>
+  <select name="branch" aria-label="Филиал"><option value="">Все филиалы</option>{% for b in branches %}<option value="{{b.company}}" {% if request.GET.branch == b.company|stringformat:"s" %}selected{% endif %}>{{b.title}}</option>{% endfor %}</select>
+  <input type="date" name="from" value="{{request.GET.from}}" aria-label="С даты" title="С даты"><input type="date" name="to" value="{{request.GET.to}}" aria-label="По дату" title="По дату">
+  <button class="btn">{% icon "filter" 16 %}Найти</button>{% if request.GET %}<a href="/app/history/" class="link">Сбросить</a>{% endif %}
+</form>
+{% if page %}{% include "runs_table.html" with rows=page %}{% include 'pager.html' %}{% else %}<div class="panel empty">{% icon "history" 28 %}<h2>Нет запусков</h2><p>Измените фильтры или загрузите первый файл.</p></div>{% endif %}
+{% endblock %}

@@ -1,0 +1,30 @@
+{% extends "base.html" %}{% load ui %}
+{% block title %}{% if signup %}Регистрация{% else %}Вход{% endif %}{% endblock %}
+{% block bodyclass %}auth-page{% endblock %}
+{% block head %}{% if ready and not pending %}<script defer src="https://smartcaptcha.cloud.yandex.ru/captcha.js"></script>{% endif %}{% endblock %}
+{% block content %}
+<div class="auth-wrap"><section class="panel auth">
+  <div class="tile">{% if pending %}{% icon "mail" 24 %}{% else %}{% icon "profile" 24 %}{% endif %}</div>
+  <h1>{% if pending %}Код из SMS{% elif signup %}Создать кабинет{% else %}Войти в Updater{% endif %}</h1>
+  <p>{% if pending %}Отправили шесть цифр на {{pending}}. Код действует пять минут.{% elif signup %}Первые {{trial_days}} дней бесплатно. Для регистрации нужен только номер телефона.{% else %}Отправим одноразовый код на ваш телефон.{% endif %}</p>
+  {% if ready %}
+  <form method="post" class="stack" data-once>{% csrf_token %}
+    {% if pending %}
+    <label>Код подтверждения<input class="otp" name="otp" maxlength="6" minlength="6" inputmode="numeric" pattern="[0-9]{6}" required autofocus autocomplete="one-time-code"></label>
+    <button class="btn primary large">{% if signup %}Создать кабинет{% else %}Войти{% endif %} {% icon 'right' 19 %}</button>
+    <button class="plain center" name="reset" value="1" formnovalidate>Изменить номер или запросить код ещё раз</button>
+    {% else %}
+    <label>Телефон<input type="tel" name="phone" inputmode="tel" placeholder="+7 (___) ___-__-__" value="{{typed}}" autocomplete="tel" maxlength="22" required data-phone></label>
+    {% if signup %}
+    <input type="hidden" name="versions" value="{{versions}}">
+    <label class="check"><input type="checkbox" name="terms" value="1" required><span>Принимаю <a href="/legal/terms/" target="_blank" rel="noopener">пользовательское соглашение</a></span></label>
+    <label class="check"><input type="checkbox" name="consent" value="1" required><span>Даю <a href="/legal/consent/" target="_blank" rel="noopener">согласие на обработку персональных данных</a> и знаком с <a href="/legal/policy/" target="_blank" rel="noopener">политикой обработки данных</a></span></label>
+    {% endif %}
+    <div class="smart-captcha" data-sitekey="{{key}}" data-hl="ru"></div>
+    <button class="btn primary large">Получить код {% icon 'right' 19 %}</button>
+    {% endif %}
+  </form>
+  {% else %}<div class="notice warn">Подтверждение временно недоступно. Напишите в поддержку.</div>{% endif %}
+  <p class="center small">{% if signup %}Уже есть кабинет? <a href="/login/">Войти</a>{% else %}Впервые здесь? <a href="/register/">Зарегистрироваться</a>{% endif %}</p>
+</section></div>
+{% endblock %}

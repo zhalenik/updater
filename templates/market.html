@@ -1,0 +1,3 @@
+{% extends 'base.html' %}
+{% block title %}Маркетплейс YCLIENTS{% endblock %}
+{% block content %}<section class="panel narrow"><h1>Подключить Updater</h1><p>Проверьте филиал, выбранный в маркетплейсе YCLIENTS.</p><form method="post" class="stack" data-once>{% csrf_token %}<label>Филиал<select name="company">{% for c in companies %}<option value="{{c}}">Филиал № {{c}}</option>{% endfor %}</select></label><label class="check"><input type="checkbox" name="confirm" required value="1">Подтверждаю установку приложения и доступ к товарам и складам этого филиала.</label><button class="btn primary">Подключить</button></form></section>{% endblock %}

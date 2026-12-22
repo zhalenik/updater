@@ -1,0 +1,287 @@
+import uuid
+from datetime import timedelta
+
+from django.conf import settings
+from django.contrib.auth.models import User
+from django.db import models
+from django.db.models import Q
+from django.utils import timezone
+
+
+def trial_end():
+    return timezone.now() + timedelta(days=settings.TRIAL_DAYS)
+
+
+def draft_expiry():
+    return timezone.now() + timedelta(hours=settings.DRAFT_HOURS)
+
+
+class Account(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="account")
+    until = models.DateTimeField(default=trial_end)
+    trial = models.BooleanField(default=True)
+    created = models.DateTimeField(auto_now_add=True)
+    display_name = models.CharField(max_length=80, blank=True)
+    last_activity = models.DateTimeField(default=timezone.now)
+    active_connection = models.ForeignKey(
+        "Connection", null=True, on_delete=models.SET_NULL, related_name="active_for"
+    )
+
+    @property
+    def allowed(self):
+        return self.user.is_active and (self.user.is_superuser or self.until > timezone.now())
+
+
+class Challenge(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    created = models.DateTimeField(auto_now_add=True, db_index=True)
+    number_hash = models.CharField(max_length=64, db_index=True)
+    ip_hash = models.CharField(max_length=64, db_index=True)
+    proof = models.CharField(max_length=64, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    action = models.CharField(max_length=12)
+    used = models.BooleanField(default=False)
+    documents = models.JSONField(default=dict)
+
+
+class Acceptance(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    document = models.CharField(max_length=40)
+    version = models.CharField(max_length=64)
+    content = models.TextField()
+    accepted = models.DateTimeField(auto_now_add=True)
+    challenge = models.UUIDField()
+    source = models.CharField(max_length=64)
+    via = models.CharField(default="sms", max_length=16)
+
+
+class Limit(models.Model):
+    key = models.CharField(max_length=64, primary_key=True)
+    count = models.IntegerField(default=0)
+    expires = models.DateTimeField(db_index=True)
+
+
+class Configuration(models.Model):
+    # Mutable settings never go to templates unfiltered.
+    key = models.CharField(primary_key=True, max_length=32)
+    value = models.BinaryField()
+    changed = models.DateTimeField(auto_now=True)
+
+
+class Connection(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="connections")
+    company = models.PositiveBigIntegerField()
+    title = models.CharField(max_length=180)
+    mode = models.CharField(max_length=16)
+    credential = models.BinaryField(default=bytes)
+    permissions = models.JSONField(default=dict)
+    state = models.CharField(max_length=18, default="active")
+    created = models.DateTimeField(auto_now_add=True)
+    checked = models.DateTimeField(auto_now=True)
+    generation = models.PositiveIntegerField(default=1)
+    actor = models.CharField(max_length=24, blank=True)
+    application = models.CharField(max_length=24, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "company"], name="user_company"),
+            models.UniqueConstraint(
+                fields=["company", "application"],
+                condition=Q(mode="market", state="active"),
+                name="one_active_install",
+            ),
+        ]
+
+
+class Installation(models.Model):
+    company = models.PositiveBigIntegerField(primary_key=True)
+    generation = models.PositiveIntegerField(default=0)
+    status = models.CharField(default="", max_length=24)
+    updated = models.DateTimeField(auto_now=True)
+
+
+class MarketIntent(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    data = models.BinaryField()
+    created = models.DateTimeField(auto_now_add=True)
+    used = models.BooleanField(default=False)
+
+
+class Run(models.Model):
+    class State(models.TextChoices):
+        PREPARING = "preparing", "Ожидает сверки"
+        READING = "reading", "Читаем каталог"
+        REVIEW = "review", "На проверке"
+        QUEUED = "queued", "В очереди"
+        RUNNING = "running", "Выполняется"
+        DONE = "done", "Готово"
+        PARTIAL = "partial", "Частично"
+        FAILED = "failed", "Ошибка"
+        UNCERTAIN = "uncertain", "Требует сверки"
+        CANCELLED = "cancelled", "Отменено"
+        EXPIRED = "expired", "Черновик удалён"
+
+    class Kind(models.TextChoices):
+        PRICE = "price", "Обновление цен"
+        RECEIPT = "receipt", "Приёмка"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="runs")
+    connection = models.ForeignKey(Connection, on_delete=models.PROTECT, related_name="runs")
+    generation = models.PositiveIntegerField()
+    branch = models.CharField(max_length=180)
+    company = models.PositiveBigIntegerField()
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    state = models.CharField(max_length=20, choices=State.choices, default=State.PREPARING, db_index=True)
+    filename = models.CharField(max_length=160)
+    file_hash = models.CharField(max_length=64, blank=True)
+    size = models.PositiveIntegerField(default=0)
+    revision = models.PositiveIntegerField(default=1)
+    warehouse = models.PositiveBigIntegerField(null=True)
+    warehouse_name = models.CharField(max_length=160, blank=True)
+    invoice = models.CharField(max_length=100, blank=True)
+    document = models.CharField(max_length=32, blank=True)
+    submitting = models.BooleanField(default=False)
+    fingerprint = models.CharField(max_length=64, blank=True, db_index=True)
+    selection = models.JSONField(default=dict)
+    notes = models.JSONField(default=list)
+    stats = models.JSONField(default=dict)
+    total = models.PositiveIntegerField(default=0)
+    processed = models.PositiveIntegerField(default=0)
+    succeeded = models.PositiveIntegerField(default=0)
+    failed = models.PositiveIntegerField(default=0)
+    message = models.CharField(max_length=400, blank=True)
+    stop = models.BooleanField(default=False)
+    created = models.DateTimeField(auto_now_add=True, db_index=True)
+    started = models.DateTimeField(null=True)
+    updated = models.DateTimeField(default=timezone.now)
+    expires = models.DateTimeField(default=draft_expiry)
+    finished = models.DateTimeField(null=True)
+
+    class Meta:
+        ordering = ["-created"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["company"],
+                condition=Q(state__in=["queued", "running"]),
+                name="one_writer_per_branch",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["user", "-created"]),
+            models.Index(fields=["company", "kind", "file_hash"]),
+        ]
+
+    @property
+    def active(self):
+        return self.state in {"preparing", "reading", "queued", "running"}
+
+    @property
+    def progress(self):
+        if not self.total:
+            return 0
+        return min(100, int(100 * self.processed / self.total))
+
+
+class Draft(models.Model):
+    run = models.OneToOneField(Run, on_delete=models.CASCADE, primary_key=True, related_name="draft")
+    workbook = models.BinaryField()
+    reference = models.BinaryField(default=bytes)
+
+
+class Line(models.Model):
+    run = models.ForeignKey(Run, on_delete=models.CASCADE, related_name="lines")
+    sheet = models.CharField(max_length=80)
+    row = models.PositiveIntegerField()
+    seq = models.PositiveIntegerField()
+    group = models.CharField(max_length=18)
+    selected = models.BooleanField(default=False)
+    method = models.CharField(max_length=16, blank=True)
+    good = models.PositiveBigIntegerField(null=True)
+    title = models.CharField(max_length=250, blank=True)
+    source = models.JSONField(default=dict)
+    candidates = models.JSONField(default=list)
+    before = models.JSONField(default=dict)
+    after = models.JSONField(default=dict)
+    observed = models.JSONField(default=dict)
+    new_item = models.JSONField(default=dict)
+    note = models.CharField(max_length=400, blank=True)
+    state = models.CharField(max_length=16, default="review")
+    changed = models.DateTimeField(null=True)
+    created_good = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["seq"]
+        constraints = [models.UniqueConstraint(fields=["run", "seq"], name="line_order")]
+        indexes = [
+            models.Index(fields=["run", "group"]),
+            models.Index(fields=["run", "selected", "state"]),
+            models.Index(fields=["run", "good"]),
+        ]
+
+
+class Payment(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="payments")
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    created = models.DateTimeField(auto_now_add=True)
+    amount = models.PositiveIntegerField()
+    method = models.CharField(max_length=16, default="yoomoney_stub")
+    start = models.DateTimeField()
+    end = models.DateTimeField()
+    request_id = models.UUIDField(unique=True)
+
+
+class Event(models.Model):
+    created = models.DateTimeField(auto_now_add=True, db_index=True)
+    user = models.ForeignKey(User, null=True, on_delete=models.SET_NULL, related_name="events")
+    run = models.ForeignKey(Run, null=True, on_delete=models.SET_NULL)
+    code = models.CharField(max_length=64, db_index=True)
+    level = models.CharField(max_length=12, default="info")
+    details = models.CharField(max_length=400, blank=True)
+
+    class Meta:
+        ordering = ["-created", "-id"]
+
+
+class Ticket(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="tickets")
+    subject = models.CharField(max_length=110)
+    created = models.DateTimeField(auto_now_add=True)
+    updated = models.DateTimeField(default=timezone.now, db_index=True)
+    closed = models.BooleanField(default=False)
+    unread_user = models.BooleanField(default=False)
+    unread_team = models.BooleanField(default=True)
+    run = models.ForeignKey(Run, on_delete=models.SET_NULL, null=True)
+
+    class Meta:
+        ordering = ["-updated"]
+
+
+class Message(models.Model):
+    ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE, related_name="messages")
+    author = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
+    body = models.TextField()
+    staff = models.BooleanField(default=False)
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+
+
+class Mail(models.Model):
+    message = models.OneToOneField(Message, on_delete=models.CASCADE)
+    state = models.CharField(max_length=16, default="queued")
+    attempts = models.PositiveSmallIntegerField(default=0)
+    due = models.DateTimeField(default=timezone.now)
+    sent = models.DateTimeField(null=True)
+
+
+class Heartbeat(models.Model):
+    name = models.CharField(max_length=32, primary_key=True)
+    at = models.DateTimeField(default=timezone.now)
+
+
+class ApiSlot(models.Model):
+    name = models.CharField(max_length=24, primary_key=True)
+    available = models.DateTimeField(default=timezone.now)

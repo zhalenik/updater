@@ -1,0 +1,80 @@
+{% extends "base.html" %}{% load ui %}
+{% block title %}{{title}} · Управление{% endblock %}
+{% block content %}
+<div class="page-head staff-head"><div><div class="overline"><span></span>Управление сервисом</div><h1>{{title}}</h1></div>
+{% if section == "overview" %}<div class="segments"><a href="?days=7" {% if days == 7 %}class="on"{% endif %}>7 дней</a><a href="?days=14" {% if days == 14 %}class="on"{% endif %}>14 дней</a><a href="?days=30" {% if days == 30 %}class="on"{% endif %}>30 дней</a><a href="?days=90" {% if days == 90 %}class="on"{% endif %}>90 дней</a></div>{% endif %}</div>
+<nav class="staff-nav" aria-label="Разделы управления">{% for k,name in pages.items %}<a href="/system/{{k}}/" {% if k == section %}aria-current="page"{% endif %}>{{name}}{% if k == "tickets" and staff_unread %}<b class="badge">{{staff_unread}}</b>{% endif %}</a>{% endfor %}</nav>
+{% if section == "overview" %}
+<section class="metrics">
+<a class="panel" href="/system/users/"><span>Пользователи</span><strong>{{users}}</strong><small>+{{registered}} новых · {{active}} с доступом</small></a>
+<a class="panel" href="/system/runs/"><span>Загрузки</span><strong>{{metrics.total}}</strong><small>Пользователей — {{metrics.people}} · Филиалов — {{metrics.branches}}</small></a>
+<a class="panel" href="/system/runs/?status=done"><span>Обновлено цен</span><strong>{{metrics.prices|default:0}}</strong><small>Принято на склад — {{metrics.received|default:0}}</small></a>
+<a class="panel" href="/system/logs/?status=error"><span>Проблемные запуски</span><strong>{{metrics.errors}}</strong><small>Ошибок в строках — {{metrics.failed|default:0}}</small></a>
+</section>
+<div class="import-grid staff-grid">
+<section class="panel chart-panel"><div class="row"><h2>Обработано позиций</h2><small>По дням · МСК</small></div>
+<div class="chart">{% for bar in chart %}<div title="{{bar.day|date:'d.m'}} · Цены {{bar.prices}}, приход {{bar.received}}, загрузки {{bar.n}}" tabindex="0"><i style="height:{{bar.a|stringformat:'s'}}%"></i><b style="height:{{bar.b|stringformat:'s'}}%"></b></div>{% endfor %}</div>
+<div class="row"><small>{{chart.0.day|date:"j E"}}</small><span class="legend"><i></i>Цены <i></i>Приёмка</span><small>Сегодня</small></div></section>
+<section class="panel"><h2>Сервис</h2>
+<div class="pair"><span>Подключено филиалов</span><b>{{connections}}</b></div>
+<div class="pair"><span>Сейчас в работе</span><b>{{queued}}</b></div>
+<div class="pair"><span>Принято файлов</span><b>{{metrics.size|default:0|filesizeformat}}</b></div>
+<div class="pair"><span>SMS с кодом</span><b>{{sms}}</b></div>
+<div class="pair"><span>Тестовых продлений</span><b>{{payments}}</b></div>
+<a class="pair" href="/system/tickets/?status=open"><span>Открыто обращений</span><b>{{unresolved}}</b></a></section></div>
+<section class="section"><h2>Активность филиалов</h2><div class="table-wrap panel"><table><thead><tr><th>Филиал</th><th>Пользователь</th><th>Загрузки</th><th>Позиций</th><th>Последняя загрузка</th></tr></thead><tbody>
+{% for t in top %}<tr><td>{{t.branch}}</td><td>{{t.user__username}}</td><td>{{t.n}}</td><td>{{t.items}}</td><td>{{t.last|date:"d.m.Y H:i"}}</td></tr>{% empty %}<tr><td colspan="5">Нет загрузок за этот период.</td></tr>{% endfor %}</tbody></table></div></section>
+<section class="section"><div class="row"><h2>Последние ошибки и предупреждения</h2><a href="/system/logs/" class="link">Все события {% icon 'right' 16 %}</a></div>{% include "events.html" with events=errors %}</section>
+{% elif section == "settings" %}
+<div class="equal-grid"><section class="panel"><h2>Состояние сервисов</h2><p>Updater {{version}} · {{revision}}</p>
+{% for label,ok in checks %}<div class="pair"><span>{{label}}</span><span class="pill {% if ok %}green{% else %}warn{% endif %}">{% if ok %}Да{% else %}Нет{% endif %}</span></div>{% endfor %}</section>
+<section class="panel"><h2>Почтовые уведомления</h2><p>Сообщения клиентов поступают на {{address|default:"адрес администратора"}}.</p>
+<div class="pair"><span>Сервер</span><b>{{server|default:"Не задан"}}</b></div>
+<div class="pair"><span>Отправлено</span><b>{{mail_sent}}</b></div><div class="pair"><span>В очереди</span><b>{{mail_pending}}</b></div><div class="pair"><span>Не отправлено</span><b>{{mail_failed}}</b></div>
+{% if mail_failed %}<form action="/system/settings/save/" method="post" data-confirm="Вернуть все письма без подтверждения в очередь? Почтовый сервер мог принять некоторые из них.">{% csrf_token %}<button class="btn" name="action" value="retry">Повторить отправку</button></form>{% endif %}
+<small>Адрес и пароль меняются в закрытой конфигурации сервера.</small></section></div>
+<section class="section panel"><h2>Настройки YCLIENTS</h2><p>Для маркетплейса используйте только реквизиты отдельного приложения Updater. Пустые поля сохраняют текущие значения.</p>
+<form action="/system/settings/save/" method="post" class="stack" autocomplete="off" data-confirm="Сохранить параметры подключения YCLIENTS для сервиса?">{% csrf_token %}
+<div class="equal-grid">
+<label>ID приложения<input name="YC_APP_ID" inputmode="numeric" placeholder="{{app_id|default:'Не задан'}}"></label>
+<label>Ссылка на карточку<input type="url" name="YC_MARKET_URL" placeholder="{{market_url|default:'https://yclients.ru/…'}}"></label>
+<label>JWT партнёра<input name="YC_PARTNER_JWT" type="password" autocomplete="new-password" placeholder="{% if configured.YC_PARTNER_JWT %}Настроен{% else %}Не задан{% endif %}"></label>
+<label>JWT приложения<input name="YC_APP_JWT" type="password" autocomplete="new-password" placeholder="{% if configured.YC_APP_JWT %}Настроен{% else %}Не задан{% endif %}"></label>
+<label>Ключ подписи и вебхуков<input name="YC_MARKET_SIGNATURE" type="password" autocomplete="new-password" placeholder="{% if configured.YC_MARKET_SIGNATURE %}Настроен{% else %}Не задан{% endif %}"></label>
+<label>Партнёрский ключ для входа по паролю<input name="YC_PARTNER" type="password" autocomplete="new-password" placeholder="{% if configured.YC_PARTNER %}Настроен{% else %}Не задан{% endif %}"></label>
+</div><button class="btn primary self">Сохранить настройки</button></form>
+<div class="stack spaced"><label>Адрес регистрации<input readonly value="https://{{host}}/yclients/marketplace/connect"></label>
+<label>Вебхук отключения и заморозки<input readonly value="https://{{host}}/webhook/yclients/marketplace"></label><small>Включите передачу данных установщика. Регистрация открывается в новой вкладке.</small></div></section>
+{% else %}
+<form class="filters">
+{% if request.GET.account %}<input type="hidden" name="account" value="{{request.GET.account}}">{% endif %}
+<label class="search">{% icon "search" 17 %}<input name="q" value="{{request.GET.q}}" placeholder="Поиск" aria-label="Поиск"></label>
+<select name="status" aria-label="Статус">
+<option value="">Все статусы</option>
+{% if section == "users" %}<option value="expired" {% if request.GET.status == 'expired' %}selected{% endif %}>Истекла подписка</option><option value="blocked" {% if request.GET.status == 'blocked' %}selected{% endif %}>Заблокированы</option>
+{% elif section == "runs" %}{% for k,v in states %}<option value="{{k}}" {% if request.GET.status == k %}selected{% endif %}>{{v}}</option>{% endfor %}
+{% elif section == "tickets" %}<option value="open" {% if request.GET.status == 'open' %}selected{% endif %}>Открыты</option><option value="closed" {% if request.GET.status == 'closed' %}selected{% endif %}>Закрыты</option>
+{% else %}<option value="error" {% if request.GET.status == 'error' %}selected{% endif %}>Ошибка</option><option value="warning" {% if request.GET.status == 'warning' %}selected{% endif %}>Предупреждение</option><option value="info" {% if request.GET.status == 'info' %}selected{% endif %}>Информация</option>{% endif %}
+</select>
+{% if section == "logs" or section == "runs" %}<input type="date" name="from" value="{{request.GET.from}}" aria-label="С даты"><input type="date" name="to" value="{{request.GET.to}}" aria-label="По дату">{% endif %}
+<button class="btn">Применить</button>{% if request.GET %}<a href="/system/{{section}}/">Сбросить</a>{% endif %}
+</form>
+{% if section == "users" %}
+<div class="table-wrap panel"><table><thead><tr><th>Пользователь</th><th>Последний вход в кабинет</th><th>Загрузки / позиции</th><th>Подписка до</th><th>Управление</th></tr></thead><tbody>
+{% for a in page %}<tr><td><b>{{a.user.username}}</b><small>{{a.display_name}} · № {{a.user_id}}</small></td>
+<td>{{a.last_activity|date:"d.m.Y H:i"}}<small>С {{a.created|date:"d.m.Y"}}</small></td>
+<td><a href="/system/runs/?account={{a.user_id}}">{{a.total}} / {{a.done|default:0}}</a><small><a href="/system/logs/?account={{a.user_id}}">События</a></small></td><td>{{a.until|date:"d.m.Y"}}<small>{% if not a.user.is_active %}Заблокирован{% elif a.trial %}Пробный период{% else %}Подписка{% endif %}</small></td>
+<td>{% if not a.user.is_superuser %}<div class="actions"><form method="post" action="/system/users/{{a.user_id}}/" data-confirm="Продлить доступ пользователю {{a.user.username}} на месяц без оплаты?">{% csrf_token %}<button class="btn tiny" name="action" value="extend">+ месяц</button></form><form method="post" action="/system/users/{{a.user_id}}/" data-confirm="Изменить доступ пользователя {{a.user.username}}?">{% csrf_token %}{% if a.user.is_active %}<button name="action" value="block" class="plain danger">Ограничить</button>{% else %}<button name="action" value="restore" class="plain">Разрешить</button>{% endif %}</form></div>{% else %}Администратор{% endif %}</td></tr>
+{% empty %}<tr><td colspan="5">Пользователи не найдены.</td></tr>{% endfor %}</tbody></table></div>
+{% elif section == "runs" %}
+<div class="table-wrap panel"><table><thead><tr><th>Запуск</th><th>Пользователь</th><th>Данные</th><th>Статус</th><th>Результат</th></tr></thead><tbody>
+{% for r in page %}<tr><td>{{r.get_kind_display}} · {{r.pk|stringformat:"s"|slice:":8"}}<small>{{r.created|date:"d.m.Y H:i:s"}}</small></td><td>{{r.user.username}}<small>{{r.branch}}</small></td>
+<td>{{r.filename}}<small>{{r.size|filesizeformat}}</small></td><td><span class="pill {{r.state}}">{{r.get_state_display}}</span></td><td>{{r.succeeded}} из {{r.total}}<small>{{r.message}}</small></td></tr>
+{% empty %}<tr><td colspan="5">Запусков не найдено.</td></tr>{% endfor %}</tbody></table></div>
+{% elif section == "logs" %}{% include 'events.html' with events=page %}
+{% elif section == "tickets" %}
+<div class="table-wrap panel"><table><thead><tr><th>Обращение</th><th>Пользователь</th><th>Обновлено</th><th>Статус</th><th></th></tr></thead><tbody>
+{% for t in page %}<tr data-href="/system/tickets/{{t.pk}}/"><td><a href="/system/tickets/{{t.pk}}/">{{t.subject}}</a><small>№ {{t.pk|stringformat:"s"|slice:":8"}}</small></td><td>{{t.user.username}}</td><td>{{t.updated|date:"d.m.Y H:i"}}</td><td><span class="pill {% if t.unread_team %}warn{% endif %}">{% if t.closed %}Закрыто{% elif t.unread_team %}Нужен ответ{% else %}Открыто{% endif %}</span></td><td>{% icon 'next' 16 %}</td></tr>
+{% empty %}<tr><td colspan="5">Обращений не найдено.</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}{% include 'pager.html' %}{% endif %}
+{% endblock %}

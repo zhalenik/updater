@@ -1,0 +1,340 @@
+"""Prepare immutable input rows and a revisable plan. All target IDs come from this branch."""
+
+from collections import Counter
+from decimal import Decimal
+from itertools import islice
+
+from django.db.models import Count, Q
+
+from catalog.matching import IDENTITY, PRICES, Index, extract, guess, parse_values, validate_mapping
+from catalog.numbers import key, norm, number
+
+from .models import Line
+from .security import UserError, positive, text
+from .yclients import allowed, blocked, transaction_cost
+
+READY = ("matched", "new")
+GROUPS = {
+    "matched": "Совпали",
+    "check": "Проверить",
+    "missing": "Не найдены",
+    "new": "К созданию",
+    "error": "Ошибки",
+    "same": "Без изменений",
+}
+SAFE_FIELDS = (
+    "id",
+    "title",
+    "sku",
+    "barcode",
+    "retail",
+    "buy",
+    "unit",
+    "unit_id",
+    "service_unit_id",
+    "category_id",
+    "ratio",
+    "modified",
+)
+
+
+def snapshot(g, warehouse=None):
+    before = {k: g.get(k, "") for k in SAFE_FIELDS}
+    if warehouse:
+        before["qty"] = g.get("stock", {}).get(str(warehouse), "0")
+    return before
+
+
+def reference(api, book, kind, progress):
+    perms = api.permissions()
+    goods = api.catalog(progress)
+    storages = []
+    categories = {}
+    units = {}
+    if kind == "receipt":
+        if not allowed(perms, "receipt"):
+            raise UserError("В YCLIENTS нет права на приход товаров. Проверьте раздел «Склад».")
+        storages = api.warehouses(perms)
+        if not storages:
+            raise UserError("Не найден доступный склад. Проверьте доступ к складам и приходу в YCLIENTS.")
+        if allowed(perms, "create"):
+            categories = {str(v["id"]): v["title"] for v in api.categories()}
+        for g in goods:
+            if not g.get("blocked") and g["category_id"] and g["category"]:
+                categories[str(g["category_id"])] = g["category"]
+            for prefix in ("unit", "service_unit"):
+                if g.get(prefix + "_id") and g.get(prefix):
+                    units[str(g[prefix + "_id"])] = g[prefix]
+    if not goods and kind == "price":
+        raise UserError("Каталог пуст. Для создания карточек используйте приёмку по накладной.")
+    idx = Index(goods)
+    specs = []
+    for sheet in book["sheets"]:
+        spec = guess(sheet, idx, kind)
+        preview = ((r, row) for r, row in sheet["rows"] if not spec["header"] or r >= spec["header"] - 1)
+        spec["preview"] = [[r, {k: v[:90] for k, v in row.items()}] for r, row in islice(preview, 5)]
+        specs.append(spec)
+    return {
+        "goods": goods,
+        "warehouses": storages,
+        "categories": categories,
+        "units": units,
+        "sheets": specs,
+        "perms": perms,
+    }
+
+
+def default_selection(ref):
+    specs = ref["sheets"]
+    chosen = max(range(len(specs)), key=lambda i: specs[i]["score"])
+    spec = specs[chosen]
+    return {str(chosen): {k: spec[k] for k in ("mapping", "header", "uncertain")}}
+
+
+def mappings(book, proposed, kind):
+    if not isinstance(proposed, dict) or not proposed or len(proposed) > len(book["sheets"]):
+        raise UserError("Выберите хотя бы один лист.")
+    out = {}
+    for i, tab in enumerate(book["sheets"]):
+        if str(i) in proposed:
+            try:
+                out[str(i)] = validate_mapping(tab, proposed[str(i)], kind)
+            except ValueError as exc:
+                raise UserError(str(exc)) from exc
+    if len(out) != len(proposed):
+        raise UserError("Проверьте выбранные листы.")
+    return out
+
+
+def price_changes(before, values, perms, manual=False):
+    after = {}
+    warnings = []
+    for field in PRICES:
+        if field not in values:
+            continue
+        cur = before.get(field)
+        val = values[field]
+        if cur == val:
+            continue
+        if not allowed(perms, field):
+            raise UserError(
+                "Не хватает прав на изменение "
+                + ("цены продажи." if field == "retail" else "себестоимости.")
+            )
+        after[field] = val
+        if not manual and (
+            not cur or Decimal(cur) <= 0 or abs(Decimal(val) / Decimal(cur) - 1) > Decimal("0.5")
+        ):
+            warnings.append("Цена изменилась более чем на 50% или ранее не задана.")
+    buy = after.get("buy", before.get("buy"))
+    retail = after.get("retail", before.get("retail"))
+    if not manual and buy and retail and Decimal(buy) > Decimal(retail) > 0 and after:
+        warnings.append("Продажа ниже себестоимости.")
+    return after, list(dict.fromkeys(warnings))
+
+
+def existing(line, g, run, values, perms, manual=False):
+    line.title = g["title"]
+    line.good = g["id"]
+    line.before = snapshot(g, run.warehouse)
+    line.new_item = {}
+    reason = blocked(g, run.kind)
+    if reason:
+        raise UserError(reason)
+    if run.kind == "price":
+        after, warnings = price_changes(line.before, values, perms, manual)
+    else:
+        if not allowed(perms, "receipt", run.warehouse):
+            raise UserError("Нет права на приход на выбранный склад.")
+        after = {k: values[k] for k in ("qty", "buy") if k in values}
+        warnings = []
+    line.after = after
+    return warnings
+
+
+def prepare(run, book, ref):
+    idx = Index(ref["goods"])
+    lines = []
+    notes = list(book["notes"])
+    if run.kind == "price":
+        notes.append("Нулевые и пустые цены не переносятся.")
+    if len(book["sheets"]) > 1:
+        notes.append(
+            f"Листов в книге — {len(book['sheets'])}. Для обработки выбрано — {len(run.selection)}."
+        )
+    ignored = 0
+    for pos, spec in run.selection.items():
+        tab = book["sheets"][int(pos)]
+        before = len(lines)
+        for n, src in extract(tab, spec, run.kind):
+            line = Line(run=run, seq=len(lines) + 1, row=n, sheet=tab["name"], source=src, group="matched")
+            lines.append(line)
+            g, line.method, line.candidates, reason = idx.find(src)
+            line.title = (src.get("title") or src.get("sku") or src.get("barcode") or "Без названия")[:250]
+            values, errors = parse_values(src, run.kind)
+            line.after = values
+            if any(src.get(k, "").startswith("⚠") for k in IDENTITY):
+                errors.append("Ошибка Excel в поле товара.")
+            if not any(key(src.get(f), f) for f in IDENTITY):
+                errors.append("Нет признаков для поиска товара.")
+            warnings = [reason] if reason else []
+            if g:
+                try:
+                    warnings += existing(line, g, run, values, ref["perms"])
+                except UserError as exc:
+                    errors.append(str(exc))
+            if errors:
+                line.group = "error"
+                line.note = " ".join(errors)[:400]
+            elif g and not line.after and run.kind == "price":
+                line.group = "same"
+                line.note = "Цены уже актуальны."
+            elif not g and not line.candidates:
+                line.group = "missing"
+                line.note = (
+                    "Новой карточке нужны категория и единица."
+                    if run.kind == "receipt"
+                    else "Выберите товар вручную или пропустите строку."
+                )
+            elif warnings:
+                line.group = "check"
+                line.note = " ".join(warnings)[:400]
+            else:
+                line.selected = True
+        ignored += max(0, sum(n > spec["header"] for n, _ in tab["rows"]) - (len(lines) - before))
+    dupes = Counter(line.good for line in lines if line.good)
+    for line in lines:
+        if line.good and dupes[line.good] > 1:
+            line.selected = False
+            if line.group in {"matched", "same"}:
+                line.group = "check"
+            line.note = ("Повтор товара в файле. Выберите одну строку. " + line.note)[:400]
+    if ignored:
+        notes.append(f"Пропущено строк с заголовками, итогами или без данных — {ignored}.")
+    if any(v.get("uncertain") for v in run.selection.values()):
+        notes.append("Не все столбцы определены уверенно. Проверьте их перед запуском.")
+    return lines, notes
+
+
+def stats(run):
+    result = {k: {"count": 0, "selected": 0} for k in GROUPS}
+    for s in (
+        run.lines.order_by()
+        .values("group")
+        .annotate(n=Count("id"), include=Count("id", filter=Q(selected=True)))
+    ):
+        result[s["group"]] = {"count": s["n"], "selected": s["include"]}
+    if run.kind == "receipt":
+        for group, values in (
+            run.lines.filter(selected=True).order_by().values_list("group", "after").iterator()
+        ):
+            total = Decimal(result[group].get("amount", "0")) + transaction_cost(values)
+            result[group]["amount"] = format(total, "f")
+    return result
+
+
+def edit(line, run, ref, data):
+    action = data.get("action")
+    if action == "skip":
+        line.selected = False
+        line.save(update_fields=["selected"])
+        return
+    if action == "select":
+        if line.group not in READY:
+            raise UserError("Сначала проверьте строку и сохраните её.")
+        if line.good and run.lines.filter(selected=True, good=line.good).exclude(pk=line.pk).exists():
+            raise UserError("Эта карточка уже выбрана в другой строке.")
+        line.selected = True
+        line.save(update_fields=["selected"])
+        return
+    if action not in ("link", "new"):
+        raise UserError("Неизвестное действие.")
+    values = {}
+    for field in ("retail", "buy", "qty"):
+        raw = data.get(field)
+        if raw in (None, "") or field == "qty" and run.kind == "price":
+            continue
+        value = number(raw, field == "qty")
+        if not value:
+            raise UserError("Укажите положительные цены с точностью до копеек и количество до тысячных.")
+        values[field] = value
+    if not values or run.kind == "receipt" and not {"qty", "buy"}.issubset(values):
+        raise UserError(
+            "Укажите количество и закупочную цену."
+            if run.kind == "receipt"
+            else "Укажите хотя бы одну цену."
+        )
+    if action == "link":
+        pk = positive(data.get("good"))
+        g = next((x for x in ref["goods"] if x["id"] == pk), None)
+        if not g:
+            raise UserError("Товар не найден в выбранном филиале.")
+        existing(line, g, run, values, ref["perms"], manual=True)
+        if line.after and run.lines.filter(good=pk, selected=True).exclude(pk=line.pk).exists():
+            raise UserError(
+                "Карточка уже выбрана. Отключите повтор или объедините количество в одной строке."
+            )
+        line.group = "matched" if line.after else "same"
+    else:
+        if run.kind != "receipt" or not allowed(ref["perms"], "create"):
+            raise UserError("Нет доступа к созданию товаров.", 403)
+        category = positive(data.get("category"))
+        unit = positive(data.get("unit"))
+        if str(category) not in ref["categories"] or str(unit) not in ref["units"]:
+            raise UserError("Выберите категорию и единицу измерения из справочника филиала.")
+        creation = {
+            "title": text(data.get("title"), 200, True),
+            "sku": text(data.get("sku", ""), 80),
+            "barcode": text(data.get("barcode", ""), 100),
+            "unit_id": unit,
+            "category_id": category,
+        }
+        if any(creation[k].startswith(("⚠", "=", "+", "@")) for k in IDENTITY):
+            raise UserError("Проверьте название и коды нового товара.")
+        idx = Index(ref["goods"])
+        if any(idx.by[f].get(key(creation[f], f)) for f in IDENTITY):
+            raise UserError(
+                "В каталоге уже есть товар с таким названием или кодом. Сопоставьте его вручную."
+            )
+        line.title = creation["title"]
+        line.good = None
+        line.before = {}
+        line.new_item = creation
+        line.after = values
+        line.group = "new"
+    line.method = "manual"
+    line.note = "Сверено вручную." if line.after else "Изменений нет."
+    line.candidates = []
+    line.selected = bool(line.after)
+    line.save()
+
+
+def validate_launch(run, lines):
+    if any(s.get("uncertain") for s in run.selection.values()):
+        raise UserError("Проверьте и подтвердите столбцы.")
+    if not lines:
+        raise UserError("Выберите товары для запуска.")
+    if run.kind == "receipt":
+        if not run.warehouse:
+            raise UserError("Выберите склад.")
+        if len(lines) > 1000:
+            raise UserError("За один раз можно принять до 1000 позиций. Разделите накладную.")
+        if not norm(run.invoice):
+            raise UserError("Укажите номер накладной для защиты от повторного прихода.")
+    seen = set()
+    for line in lines:
+        if line.group not in READY or line.state != "review":
+            raise UserError("Среди выбранных строк есть неподтверждённые.")
+        if line.group == "matched":
+            if not line.good or line.good in seen:
+                raise UserError("Одна карточка выбрана несколько раз.")
+            seen.add(line.good)
+        elif run.kind == "receipt" and line.new_item:
+            for field in IDENTITY:
+                val = key(line.new_item.get(field), field)
+                if val and (field, val) in seen:
+                    raise UserError("Новые товары повторяются. Проверьте наименования и коды.")
+                if val:
+                    seen.add((field, val))
+        else:
+            raise UserError("Карточка не выбрана.")

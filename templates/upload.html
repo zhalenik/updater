@@ -1,0 +1,38 @@
+{% extends "base.html" %}{% load ui %}
+{% block title %}{% if receipt %}Приёмка{% else %}Обновление цен{% endif %}{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>{% if receipt %}Приёмка на склад{% else %}Обновление цен{% endif %}</h1>
+<p>{% if receipt %}Загрузите накладную, сверьте товары и выберите склад для прихода.{% else %}Сверьте прайс поставщика с товарами выбранного филиала.{% endif %}</p></div>
+<a class="btn" href="/example/{{nav}}/">{% icon "download" 17 %}Пример XLSX</a></div>
+<div class="import-grid">
+  <section class="panel upload-panel">
+  {% if not account.allowed %}
+    <div class="empty"><div class="tile">{% icon 'card' 26 %}</div><h2>Доступ приостановлен</h2><p>Продлите подписку, чтобы загружать новые файлы. История остаётся в кабинете.</p><a class="btn primary" href="/app/billing/">К подписке</a></div>
+  {% elif not branch %}
+    <div class="empty welcome"><div class="connection-art"><div class="tile">{% icon 'sheet' 26 %}</div><span></span>{% icon "link" 22 %}<span></span><div class="yc-mark">Y</div></div><h2>Подключите филиал</h2><p>Выберите YCLIENTS, с которым будете работать. Для сверки нужен доступ к каталогу и складам.</p><a href="/app/connections/" class="btn primary large">Подключить YCLIENTS {% icon "right" 18 %}</a></div>
+  {% else %}
+    <form method="post" id="upload" enctype="multipart/form-data" action="/api/upload/">{% csrf_token %}
+      <input type="hidden" name="branch" value="{{branch.id}}"><input type="hidden" name="kind" value="{{nav}}">
+      <input type="file" id="file" name="file" accept=".xls,.xlsx" hidden>
+      <div class="drop" id="drop">
+        <div class="file-art" aria-hidden="true"><div class="paper"><i></i><i></i><i></i><i></i><i></i><i></i><b>X</b></div></div>
+        <h2>Перетащите {% if receipt %}накладную{% else %}прайс{% endif %} сюда</h2>
+        <p>Одна книга XLS или XLSX до 12 МБ</p>
+        <button id="browse" class="btn primary large" type="button">{% icon 'upload' 18 %}Выбрать файл</button>
+      </div>
+      <div id="uploading" class="empty" hidden><div class="spinner"></div><h2>Читаем таблицу</h2><p class="clip" id="upload-name"></p><progress value="0" max="100"></progress><small id="upload-status">Загружаем файл…</small></div>
+      <div id="upload-error" class="notice error" role="alert" hidden></div>
+    </form>
+  {% endif %}
+  <div class="safe">{% icon 'shield' 17 %}Запись в YCLIENTS начнётся только после вашего подтверждения.</div>
+  </section>
+  <aside class="panel guide">
+    <h2>{% if receipt %}Что нужно в накладной{% else %}Что нужно в прайсе{% endif %}</h2>
+    <div class="guide-item">{% icon 'barcode' 21 %}<div><b>Признаки товара</b><p>Штрихкод, артикул или название. Лучше сразу несколько.</p></div></div>
+    <div class="guide-item">{% icon 'price' 21 %}<div><b>{% if receipt %}Количество и цена{% else %}Хотя бы одна цена{% endif %}</b><p>{% if receipt %}Количество в единицах продажи и цена закупки за единицу.{% else %}Цена продажи, себестоимость или обе. Пустые и нулевые значения пропустим.{% endif %}</p></div></div>
+    <div class="guide-item">{% icon 'tune' 21 %}<div><b>Проверка столбцов</b><p>Подберём их автоматически. Если ошибёмся, вы сможете изменить выбор.</p></div></div>
+  </aside>
+</div>
+<section class="section"><div class="row"><h2>Последние запуски</h2><a href="/app/history/" class="link">Вся история {% icon "right" 16 %}</a></div>
+{% if recent %}{% include 'runs_table.html' with rows=recent %}{% else %}<div class="panel empty small-empty">{% icon "history" 26 %}<b>Здесь появятся ваши запуски</b><p>Вернитесь к черновику или откройте протокол завершённой операции.</p></div>{% endif %}</section>
+{% endblock %}

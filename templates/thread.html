@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% load ui %}
+{% block title %}Обращение{% endblock %}
+{% block content %}
+<div class="thread">
+<a class="link muted" href="{% if operator %}/system/tickets/{% else %}/app/support/{% endif %}">{% icon 'back' 16 %} Все обращения</a>
+<div class="page-head"><div><h1>{{ticket.subject}}</h1><p>№ {{ticket.pk|stringformat:"s"|slice:":8"}} · {% if operator %}{{ticket.user.username}} · {% endif %}{{ticket.created|date:"j E Y, H:i"}} {% if ticket.run %}· Запуск {{ticket.run.pk|stringformat:"s"|slice:":8"}}{% endif %}</p></div>
+{% if operator %}<form method="post">{% csrf_token %}{% if ticket.closed %}<button class="btn" name="action" value="open">Открыть заново</button>{% else %}<button class="btn" name="action" value="close">{% icon "check" 17 %}Закрыть</button>{% endif %}</form>{% endif %}</div>
+<section class="panel conversation">
+{% for m in ticket.messages.all %}<article {% if m.staff == operator %}class="outgoing"{% endif %}><span>{% if m.staff == operator %}Вы{% elif m.staff %}Поддержка{% else %}Пользователь{% endif %} · {{m.created|date:"d.m, H:i"}}</span><div>{{m.body|linebreaksbr}}</div></article>{% endfor %}
+{% if ticket.closed %}<div class="notice">{% icon 'checkcircle' %}Обращение закрыто.</div>{% else %}<form method="post" class="stack" data-once>{% csrf_token %}<label>Ответ<textarea name="body" placeholder="Напишите сообщение…" maxlength="4000" required rows="4"></textarea></label><button class="btn primary">Отправить {% icon 'send' 17 %}</button></form>{% endif %}
+</section></div>
+{% endblock %}

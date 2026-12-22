@@ -1,0 +1,2 @@
+{% extends "base.html" %}{% block title %}{{title}}{% endblock %}
+{% block content %}<article class="panel legal"><span class="eyebrow">Редакция {{version}}</span><h1>{{title}}</h1>{% for s in sections %}<h2>{{s.0}}</h2><p>{{s.1|linebreaksbr}}</p>{% endfor %}</article>{% endblock %}

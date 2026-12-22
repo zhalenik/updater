@@ -1,0 +1,93 @@
+name: Test and build Updater
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: updater
+          POSTGRES_PASSWORD: local-ci-only
+          POSTGRES_DB: updater
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U updater -d updater"
+          --health-interval 5s
+          --health-timeout 4s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Validate code and compose
+        run: |
+          set -eu
+          pip install --only-binary=:all: -r requirements-dev.txt
+          pip check
+          ruff format --check
+          ruff check
+          node --check static/app.js
+          node --check static/run.js
+          docker compose -f deploy/truenas.yaml config --quiet
+          UPDATER_LOCAL=1 python manage.py makemigrations --check --dry-run
+      - name: Run offline PostgreSQL tests
+        env:
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PASSWORD: local-ci-only
+        run: python manage.py test --noinput
+  image:
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify the production image
+        run: |
+          set -eu
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/suite"
+          docker build --pull --build-arg REVISION="$GITHUB_SHA" --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE:$GITHUB_SHA" .
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,size=32m -e POSTGRES_HOST=unused -e PARSER_URL=http://unused -e SECRET_KEY="$(openssl rand -hex 48)" -e VAULT_KEY="$(openssl rand -base64 32 | tr '+/' '-_')" "$IMAGE:$GITHUB_SHA" python manage.py check --deploy --fail-level ERROR
+          docker run --rm --network none --read-only --cap-drop=ALL --security-opt=no-new-privileges -e UPDATER_LOCAL=1 "$IMAGE:$GITHUB_SHA" python -c "from catalog.books import parse; import core.settings as s; assert (s.STATIC_ROOT/'staticfiles.json').is_file()"
+          docker save "$IMAGE:$GITHUB_SHA" | gzip -1 > updater.tar.gz
+          sha256sum updater.tar.gz > updater.tar.gz.sha256
+          sed "s/REVISION_SHA/$GITHUB_SHA/g" deploy/truenas.yaml > updater.yaml
+      - name: Publish the verified image and TrueNAS YAML
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="release-${GITHUB_SHA:0:12}"
+          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --title "Updater $(cat VERSION) · ${GITHUB_SHA:0:12}" --notes "Linux amd64 · TrueNAS Custom App · docker load -i updater.tar.gz"
+          gh release upload "$tag" updater.tar.gz updater.tar.gz.sha256 updater.yaml --clobber
+      - name: Publish to GHCR when explicitly enabled
+        if: vars.PUBLISH_GHCR == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/suite"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:main"
+          docker push "$IMAGE:main"

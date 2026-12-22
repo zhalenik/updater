@@ -1,0 +1,8 @@
+{% load ui %}<div class="table-wrap panel"><table class="history-table">
+<thead><tr><th>Файл и операция</th><th>Филиал</th><th>Дата, МСК</th><th>Результат</th><th>Статус</th><th></th></tr></thead>
+<tbody>{% for r in rows %}<tr data-href="/app/runs/{{r.pk}}/">
+<td><a class="file-link" href="/app/runs/{{r.pk}}/"><i class="excel">{% icon 'sheet' 18 %}</i><span><b title="{{r.filename}}">{{r.filename}}</b><small>{{r.get_kind_display}}{% if r.invoice %} · {{r.invoice}}{% endif %}</small></span></a></td>
+<td>{{r.branch}}</td><td>{{r.created|date:"d.m.Y · H:i"}}</td>
+<td>{% if r.started %}{{r.succeeded}} из {{r.total}}{% elif r.state == 'review' %}Строк — {{r.total}}{% else %}—{% endif %}</td>
+<td><span class="pill {{r.state}}">{{r.get_state_display}}</span></td><td>{% icon 'next' 16 %}</td>
+</tr>{% endfor %}</tbody></table></div>
