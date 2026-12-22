@@ -5,7 +5,7 @@ from uuid import uuid4
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.management import call_command
-from django.test import Client, override_settings
+from django.test import Client, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from core import identity, support
@@ -120,6 +120,22 @@ class Registration(Offline):
                 identity.phone(value)
 
 
+@override_settings(PARSER_URL="")
+class Readiness(TransactionTestCase):
+    # The worker closes old connections. Run with production autocommit semantics.
+    def test_worker_and_parser(self):
+        self.assertEqual(self.client.get("/health/").status_code, 200)
+        self.assertEqual(self.client.get("/ready/").status_code, 503)
+        call_command("process", once=True)
+        call_command("process", once=True, mail=True)
+        self.assertEqual(self.client.get("/ready/").status_code, 200)
+        with (
+            override_settings(PARSER_URL="http://parser.invalid:8081"),
+            patch("requests.get", return_value=Mock(status_code=503)),
+        ):
+            self.assertEqual(self.client.get("/ready/").status_code, 503)
+
+
 class Pages(Offline):
     def test_public_and_private(self):
         for path in ("/", "/register/", "/login/", "/legal/policy/", "/legal/terms/", "/legal/consent/"):
@@ -128,11 +144,7 @@ class Pages(Offline):
             self.assertIn("frame-ancestors 'none'", page["Content-Security-Policy"])
             self.assertIn("no-store", page["Cache-Control"])
             self.assertNotContains(page, "challenge-test")
-        self.assertEqual(self.client.get("/health/").status_code, 200)
-        self.assertEqual(self.client.get("/ready/").status_code, 503)
-        call_command("process", once=True)
-        call_command("process", once=True, mail=True)
-        self.assertEqual(self.client.get("/ready/").status_code, 200)
+
         self.assertEqual(self.client.get("/app/").status_code, 302)
         u = user()
         self.client.force_login(u)
