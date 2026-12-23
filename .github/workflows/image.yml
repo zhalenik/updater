@@ -65,8 +65,8 @@ jobs:
       - name: Build and verify the production image
         run: |
           set -eu
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/suite"
-          docker build --pull --build-arg REVISION="$GITHUB_SHA" --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE:$GITHUB_SHA" .
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker build --provenance=false --pull --build-arg REVISION="$GITHUB_SHA" --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE:$GITHUB_SHA" .
           docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,size=32m -e POSTGRES_HOST=unused -e PARSER_URL=http://unused -e SECRET_KEY="$(openssl rand -hex 48)" -e VAULT_KEY="$(openssl rand -base64 32 | tr '+/' '-_')" "$IMAGE:$GITHUB_SHA" python manage.py check --deploy --fail-level ERROR
           docker run --rm --network none --read-only --cap-drop=ALL --security-opt=no-new-privileges -e UPDATER_LOCAL=1 "$IMAGE:$GITHUB_SHA" python -c "from catalog.books import parse; import core.settings as s; assert (s.STATIC_ROOT/'staticfiles.json').is_file()"
           docker save "$IMAGE:$GITHUB_SHA" | gzip -1 > updater.tar.gz
@@ -85,7 +85,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/suite"
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE:$GITHUB_SHA"
           docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:stable"

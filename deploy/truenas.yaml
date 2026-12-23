@@ -1,6 +1,6 @@
 # Replace REVISION_SHA with the full verified git SHA before installing this custom app.
 x-runtime: &runtime
-  image: ghcr.io/zhalenik/updater/suite:REVISION_SHA
+  image: ghcr.io/zhalenik/updater:REVISION_SHA
   pull_policy: never
   read_only: true
   restart: unless-stopped
@@ -55,6 +55,7 @@ services:
       interval: 8s
       timeout: 5s
       retries: 12
+      start_interval: 2s
       start_period: 30s
   updater-parser:
     <<: *runtime
@@ -64,6 +65,8 @@ services:
     networks: [parsing]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; assert u.urlopen('http://127.0.0.1:8081/health/',timeout=3).status==200"]
+      start_interval: 2s
+      start_period: 25s
       interval: 25s
       timeout: 5s
       retries: 3
@@ -85,6 +88,7 @@ services:
       interval: 12s
       timeout: 6s
       retries: 5
+      start_interval: 2s
       start_period: 45s
   updater-worker:
     <<: *backend
@@ -127,6 +131,8 @@ services:
       - "192.168.68.106:31306:31306"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:31306/health/"]
+      start_interval: 2s
+      start_period: 25s
       interval: 25s
       timeout: 5s
       retries: 3

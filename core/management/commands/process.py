@@ -1,5 +1,7 @@
 import logging
+import signal
 import time
+from threading import Event
 
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections
@@ -22,7 +24,10 @@ class Command(BaseCommand):
     def handle(self, *args, **opts):
         tick = 0
         mail = opts["mail"]
-        while True:
+        stop = Event()
+        if not opts["once"]:
+            signal.signal(signal.SIGTERM, lambda *_: stop.set())
+        while not stop.is_set():
             close_old_connections()
             try:
                 if time.monotonic() >= tick:
@@ -45,9 +50,9 @@ class Command(BaseCommand):
                 logger.error("Worker loop: %s", type(exc).__name__)
                 if opts["once"]:
                     raise
-                time.sleep(3)
+                stop.wait(3)
                 worked = False
             if opts["once"]:
                 break
             if not worked:
-                time.sleep(2 if mail else 0.75)
+                stop.wait(2 if mail else 0.75)

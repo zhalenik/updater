@@ -228,6 +228,18 @@ def error_response(request, status, msg):
 
 
 def csrf_error(request, reason=""):
+    if request.path in ("/register/", "/login/"):
+        return render(
+            request,
+            "error.html",
+            {
+                "msg": "Откройте форму заново",
+                "hint": "Сайт не смог подтвердить отправку формы. Проверьте, что браузер разрешает cookie для Updater, и откройте форму в этой вкладке.",
+                "status": 403,
+                "retry": request.path,
+            },
+            status=403,
+        )
     return error_response(request, 403, "Сеанс формы истёк. Обновите страницу и повторите действие.")
 
 

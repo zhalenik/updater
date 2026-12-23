@@ -32,6 +32,25 @@ class Registration(Offline):
         }
         return self.client.post("/register/", {**form, **extra})
 
+    def test_https_native_forms_have_same_origin_and_strict_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        for endpoint in ("/register/", "/login/"):
+            page = client.get(endpoint, secure=True)
+            self.assertEqual(page.headers["Referrer-Policy"], "same-origin")
+            payload = {"phone": "123", "csrfmiddlewaretoken": str(page.context["csrf_token"])}
+            for kw in (
+                dict(HTTP_ORIGIN="https://testserver"),
+                dict(HTTP_REFERER="https://testserver" + endpoint),
+            ):
+                self.assertContains(client.post(endpoint, payload, secure=True, **kw), "Введите телефон")
+            for origin in ("null", "https://foreign.test"):
+                error = client.post(endpoint, payload, secure=True, HTTP_ORIGIN=origin)
+                self.assertContains(error, 'href="' + endpoint + '"', status_code=403)
+            self.assertEqual(
+                client.post(endpoint, {}, secure=True, HTTP_ORIGIN="https://testserver").status_code, 403
+            )
+        self.assertFalse(Challenge.objects.exists())
+
     def test_requires_consents_smartcaptcha_and_gatebot(self):
         for inputs in (dict(terms="0"), dict(consent="0"), dict(versions="old")):
             self.assertContains(self.begin(**inputs), "согласия")
