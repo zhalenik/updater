@@ -31,6 +31,9 @@ class Command(BaseCommand):
                 from core.assistant import loop
 
                 Thread(target=loop, args=(stop,), daemon=True, name="support-queue").start()
+                from core.documents import document_loop
+
+                Thread(target=document_loop, args=(stop,), daemon=True, name="document-queue").start()
         while not stop.is_set():
             close_old_connections()
             try:
@@ -46,7 +49,7 @@ class Command(BaseCommand):
                 if mail:
                     worked = deliver()
                 else:
-                    run = jobs.claim()
+                    run = jobs.claim(ai_lane=None if opts["once"] else False)
                     worked = bool(run)
                     if run:
                         jobs.execute(run)

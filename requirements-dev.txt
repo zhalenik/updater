@@ -1,4 +1,3 @@
 -r requirements.txt
 xlwt==1.3.0
 ruff==0.17.8
-pypdf==7.4.2

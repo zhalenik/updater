@@ -113,6 +113,17 @@
       '<div class="safe">'+icon('info')+'Страницу можно закрыть. Запуск продолжится, результат будет в истории.</div></section>'+
       (recent?'<section class="section"><h2>Последние действия</h2><div class="panel recent-lines">'+recent+'</div></section>':'');
   }
+  const normalized=()=>['ready','local'].includes(d.ai);
+  function aiSummary(){
+    if(d.ai==='fallback')return '<div class="notice warn mapping-note">'+icon('info')+'<span>'+E(d.notes[0])+'</span></div>';
+    if(!normalized())return '';
+    const insufficient=d.charge>d.available;
+    const message=d.ai==='local'?E(d.notes[0]):'Токенов за выбранные позиции — '+fmt(d.charge)+' из '+fmt(d.available)+' доступных.';
+    return '<div class="ai-summary"><div class="grow"><b>Разбор DeepSeek</b><small>'+message+'</small></div><div class="actions">'+
+      action('clean',icon('sheet',16)+'Таблица AI','tiny')+'<a class="btn tiny" href="/app/runs/'+d.id+'/clean/">'+icon('download',16)+'TXT</a>'+
+      (!d.pdf?action('regular','Перейти к Excel','plain'):'')+'</div></div>'+
+      (insufficient?'<div class="notice warn mapping-note">'+icon('alert')+'<span>Выберите меньше товаров или пополните баланс. Не хватает токенов — '+fmt(d.charge-d.available)+'.</span><a class="btn" target="_blank" rel="noopener" href="/app/billing/#tokens">Пополнить</a>'+action('reload','Проверить баланс','plain')+'</div>':'');
+  }
   function review(){
     const showFields=!stock&&!d.indexed;
     head.innerHTML=(d.indexed?'':action('source',icon('sheet')+'Исходник')+mapBtn())+
@@ -128,7 +139,7 @@
       ['missing','Не найдены',count('missing'),'slate','link'],stock?['new','К созданию',count('new'),'blue','plus']:d.pricing.only_up?['filtered','Без повышения',count('filtered'),'blue','filter']:['same','Без изменений',count('same'),'blue','swap']];
     const mustChoose=showFields&&!checkedFields().length;
     const fieldInfo=showFields?(mustChoose?'<div class="notice warn mapping-note">'+icon('alert',20)+'<span><b>Выберите, что обновлять</b>Из файла можно перенести коды, название и другие поля без изменения цен.</span>'+action('fields','Выбрать поля')+'</div>':'<div class="write-summary"><b>Обновляем</b> '+E(fieldLabel())+'</div>'):'';
-    main.innerHTML=fieldInfo+(d.needs_mapping?'<div class="notice warn mapping-note">'+icon('alert',20)+'<span><b>Проверьте столбцы</b>Есть неоднозначные поля. Подтвердите выбор перед запуском.</span>'+action('mapping','Проверить')+'</div>':'')+store+
+    main.innerHTML=aiSummary()+fieldInfo+(d.needs_mapping?'<div class="notice warn mapping-note">'+icon('alert',20)+'<span><b>Проверьте столбцы</b>Есть неоднозначные поля. Подтвердите выбор перед запуском.</span>'+action('mapping','Проверить')+'</div>':'')+store+
       (d.pricing.source?'<button type="button" class="rule-chip" data-action="pricing">'+icon('price')+'<span>'+(stock?'Новые карточки':'Цена продажи')+' · '+E(d.pricing_label)+'</span>'+icon('edit',15)+'</button>':'')+
       '<div class="metrics stats">'+summary.map(([k,label,n,tone,ico])=>'<button class="panel '+(group===k?'marked':'')+'" data-filter="'+k+'"><span class="tile '+tone+'">'+icon(ico,20)+'</span><div><span>'+label+'</span><strong>'+fmt(n)+'</strong></div></button>').join('')+'</div>'+
       '<details class="notes"><summary>'+icon('info',17)+' '+(d.indexed?'Как рассчитаны цены':'Как прочитан файл')+' · '+lineCount(d.total)+' '+icon('down',15)+'</summary>'+
@@ -147,7 +158,7 @@
     bar.innerHTML='<div><b>Выбрано '+fmt(d.selected)+' из '+fmt(d.total)+'</b><small>'+(stock?receiptSum()+' · Новых — '+fmt(creates):'Остальные строки будут пропущены')+'</small></div>'+
        (warn?'<button data-filter="attention" class="plain warning-link">'+icon('alert',16)+' Проверить '+fmt(warn)+'</button>':'')+
        (mustChoose?action('fields','Выбрать поля '+icon('right'),'primary'):d.needs_mapping?action('mapping','Подтвердить столбцы '+icon('right'),'primary'):requireWarehouse?action('warehouse','Склад и накладная '+icon('right'),'primary'):
-       action('approve',(stock?'К приёмке':'К обновлению')+' '+icon('right'),'primary',d.selected?'':'disabled'));
+       action('approve',(stock?'К приёмке':'К обновлению')+' '+icon('right'),'primary',d.selected&&!(d.charge>d.available)?'':'disabled'));
   }
   function protocol(){
     head.innerHTML=(d.archive?action('source',icon('sheet')+'Исходник'):'')+(d.labels?'<a class="btn" href="/app/runs/'+d.id+'/labels/">'+icon('price')+'Ценники</a>':'')+(d.started?'<a class="btn" href="/app/runs/'+d.id+'/export/">'+icon('download')+'Протокол XLSX</a>':'')+
@@ -155,7 +166,7 @@
     let state=d.state==='done'?'green':['failed','uncertain'].includes(d.state)?'red':'amber';
     const doc=stock?'<p class="small">'+[d.warehouse_name,d.invoice?'Накладная № '+d.invoice:'',d.document?'Документ YCLIENTS № '+d.document:'',d.amount&&d.state==='done'?receiptSum():''].filter(Boolean).map(E).join(' · ')+'</p>':'';
     main.innerHTML='<div class="panel summary"><i class="tile '+state+'">'+icon(d.state==='done'?'checkcircle':'info',25)+'</i>'+
-      '<div class="grow"><h2>'+E(d.label)+'</h2><p>'+E(d.message)+'</p>'+(d.pricing.source?'<p class="small">'+E(d.pricing_label)+'</p>':'')+doc+'</div>'+
+      '<div class="grow"><h2>'+E(d.label)+'</h2><p>'+E(d.message)+'</p>'+(d.pricing.source?'<p class="small">'+E(d.pricing_label)+'</p>':'')+doc+(d.ai?'<p class="small">Токенов списано — '+fmt(d.charged)+'</p>':'')+'</div>'+
       (d.started?'<div class="summary-result"><b>'+fmt(d.ok)+' / '+fmt(d.total)+'</b><small>успешных позиций</small></div>':'')+'</div>';
     if(d.archive){
       const archive=$('#archive-panel');
@@ -232,7 +243,8 @@
     const measure=document.createElement('canvas').getContext('2d');
     measure.font='14px Inter, Arial, sans-serif';
     function fit(k,max){
-      let size=116;
+      const heading=$('small',heads[k])?.textContent||'';
+      let size=Math.max(116,Math.ceil(measure.measureText(heading).width)+43);
       for(const row of table.tBodies[0].rows){
         let cell=row.cells[k+1];
         if(row.cells.length!==heads.length+1)cell=row.querySelector('button[data-col="'+columns[k]+'"]')?.parentNode;
@@ -295,13 +307,17 @@
     });
     paint();
   }
-  function original(index, parent=null, at=null){
+  function original(index, parent=null, at=null, clean=false){
     const dlg=$('#source-file'),grid=$('#src-grid'),sheet=$('#src-sheet'),field=$('#src-field'),search=$('#src-search');
     const address=$('#src-address'),value=$('#src-value'),assign=$('#src-assign'),previous=$('#src-prev'),next=$('#src-next');
     const count=$('#src-count'),hint=$('#src-hint'),zoom=$('#src-zoom');
+    const title=clean?'Распознанная таблица':'Исходный файл';
+    $('h2',dlg).textContent=title;
+    dlg.setAttribute('aria-label',title);
     let ticket=0,timer,page=1,selected=null,data,sort=null;
     function selectedSheet(){return parent&&$('.sheet-setup[data-sheet="'+index+'"]',parent);}
     function columns(){
+      if(normalized()&&!clean)return {};
       const div=selectedSheet();
       if(!div)return d.selection?.[String(index)]?.mapping||{};
       return Object.fromEntries($$('[data-field]',div).filter(x=>x.value!=='').map(x=>[x.dataset.field,x.value]));
@@ -310,7 +326,7 @@
       const map=columns();
       $$('thead [data-col]',grid).forEach(btn=>{
         const entry=Object.entries(map).find(([,v])=>v===btn.dataset.col);
-        $('small',btn).textContent=entry?fields[entry[0]]:'';
+        $('small',btn).textContent=entry?fields[entry[0]]:(data.headings?.[Number(btn.dataset.col)]||'');
         btn.classList.toggle('has-field',!!entry);
       });
     }
@@ -356,7 +372,7 @@
         }).join('')+'</tr>').join('');
       grid.innerHTML=body?'<table><thead><tr><th>№</th>'+heads+'</tr></thead><tbody>'+body+'</tbody></table>':empty('Совпадений нет');
       titles();
-      if(body)sizeSheet($('table',grid),index,data.columns.map((_,k)=>String(k)),sort,choice=>{sort=choice;read();});
+      if(body)sizeSheet($('table',grid),clean?'ai'+index:index,data.columns.map((_,k)=>String(k)),sort,choice=>{sort=choice;read();});
       grid.scrollTop=0;grid.scrollLeft=offset;
       if(target){
         const tr=$('tr[data-number="'+target+'"]',grid);
@@ -372,6 +388,7 @@
         const header=selectedSheet()?Number($('.heading',selectedSheet()).value):d.selection?.[String(index)]?.header||0;
         const qp=new URLSearchParams({sheet:index,page:newPage,q:search.value.trim(),header,...sort});
         if(target)qp.set('at',target);
+        if(clean)qp.set('clean','1');
         const result=await fetchJSON('source/?'+qp);
         if(my!==ticket||!dlg.open)return;
         data=result;
@@ -425,6 +442,7 @@
     };
     field.innerHTML=option('','Не использовать','')+Object.entries(fields).filter(([k])=>stock||k!=='qty').map(([k,v])=>option(k,v,'')).join('');
     hint.textContent=parent?'Нажмите на ячейку для назначения поля. Буква сортирует, граница меняет ширину.':'Порядок файла сохраняется. Буква сортирует, граница меняет ширину. Пустые строки пропущены.';
+    if(clean&&!parent)hint.textContent='Данные до ручных правок. В Excel номера строк сохранены. Для PDF строки нумеруются внутри каждой страницы.';
     $('#src-exit').textContent=parent?'К столбцам':'Готово';
     field.hidden=assign.hidden=!parent;
     dlg.onclose=()=>{clearTimeout(timer);ticket++;data=null;grid.replaceChildren();value.textContent=search.value='';};
@@ -433,6 +451,7 @@
   function mapping(){
     const dlg=$('#mapping');
     const tabs=d.options.sheets.map((tab,i)=>{
+      if(tab.empty)return '<section class="sheet-setup empty-sheet" data-sheet="'+i+'"><div class="row"><input type="checkbox" class="use-tab" disabled hidden><span>'+E(tab.name)+' · Позиции не найдены</span>'+action('source','Исходник','tiny','data-source-sheet="'+i+'"')+'</div></section>';
       const selected=d.selection[String(i)];
       const spec=selected||tab;
       const preview='<div class="table-wrap sample"><table><thead><tr><th>№</th>'+tab.columns.map(c=>'<th><button type="button">'+E(c.letter)+'</button></th>').join('')+'</tr></thead><tbody>'+
@@ -444,16 +463,17 @@
           tab.columns.map(c=>option(c.value,c.letter+' · '+(c.label||c.sample[0]||'—')+(c.label&&c.sample[0]?' / '+c.sample[0]:''),pick)).join('')+'</select></label>';
       }).join('');
       return '<section class="sheet-setup" data-sheet="'+i+'"><div class="row"><label class="check">'+
-        '<input type="checkbox" class="use-tab" '+(selected?'checked':'')+'>'+E(tab.name)+' <small> · '+lineCount(tab.count)+'</small></label>'+action('source',icon('sheet',16)+'Исходник','tiny','data-source-sheet="'+i+'"')+'</div>'+
+        '<input type="checkbox" class="use-tab" '+(selected?'checked':'')+'>'+E(tab.name)+' <small> · '+lineCount(tab.count)+'</small></label>'+'<div class="actions">'+(normalized()?action('clean','Таблица AI','tiny','data-clean-sheet="'+i+'"'):'')+action('source',icon('sheet',16)+'Исходник','tiny','data-source-sheet="'+i+'"')+'</div></div>'+
         '<div class="sheet-options" '+(selected?'':'hidden')+'>'+(tab.price_note?'<div class="notice">'+icon('info')+'<span>'+E(tab.price_note)+'</span></div>':'')+'<div class="field-grid">'+selectors+
         '<label>Конец шапки, номер строки<input type="number" step="1" value="'+spec.header+'" min="0" max="'+Math.max(0,tab.last-1)+'" class="heading"></label></div>'+
         (stock?'':'<small>Поля «Новый артикул», «Новый штрихкод» и «Новое название» нужны, если старое и новое значения в разных столбцах. Что менять, укажите в меню «Что обновлять».</small>')+
         '<small>Без заголовков укажите 0. В образце ниже нажмите букву для сортировки или потяните границу столбца.</small>'+preview+'</div></section>';
     }).join('');
-    dlg.innerHTML=dialogTitle('Столбцы и листы')+'<p>Отметьте листы для сверки. Для поиска укажите хотя бы один признак товара. Выделенные поля требуют внимания.</p>'+
+    dlg.innerHTML=dialogTitle('Столбцы и листы')+(normalized()?'<p class="notice">Буквы относятся к очищенной таблице AI. Откройте исходник, чтобы сверить значения.</p>':'')+'<p>Отметьте листы для сверки. Для поиска укажите хотя бы один признак товара. Выделенные поля требуют внимания.</p>'+
       '<form>'+tabs+'<div class="notice warn">'+icon('info')+'После пересчёта ручные правки и выбор строк будут сброшены.</div>'+errorBox+
       '<div class="actions dialog-bottom"><button type="button" class="btn" data-close>Отмена</button><button class="btn primary">Применить и сверить</button></div></form>';
-    $$('[data-source-sheet]',dlg).forEach(btn=>btn.onclick=()=>original(Number(btn.dataset.sourceSheet),dlg));
+    $$('[data-source-sheet]',dlg).forEach(btn=>btn.onclick=()=>original(Number(btn.dataset.sourceSheet),normalized()?null:dlg));
+    $$('[data-clean-sheet]',dlg).forEach(btn=>btn.onclick=()=>original(Number(btn.dataset.cleanSheet),dlg,null,true));
     $$('.use-tab',dlg).forEach(btn=>btn.onchange=()=>{
       const area=$('.sheet-options',btn.closest('section'));
       area.hidden=!btn.checked;
@@ -473,10 +493,11 @@
     dlg.showModal();
     $$('.sheet-setup',dlg).forEach(div=>{
       const index=Number(div.dataset.sheet),tab=d.options.sheets[index],area=$('.sample',div);
+      if(!area)return;
       let ticket=0;
       function mount(choice){
         const table=$('table',area);
-        if(table)sizeSheet(table,index,tab.columns.map(c=>c.value),choice,async next=>{
+        if(table)sizeSheet(table,normalized()?'ai'+index:index,tab.columns.map(c=>c.value),choice,async next=>{
           const my=++ticket;
           const header=Number($('.heading',div).value);
           try{
@@ -591,13 +612,13 @@
     const excluded=d.total-d.selected;
     dlg.innerHTML=dialogTitle(stock?'Подтвердите приёмку':'Подтвердите обновление')+
       '<div class="preflight">'+row('Филиал',E(root.dataset.branch))+(stock?row('Склад',E(d.warehouse_name))+row('Накладная',E(d.invoice))+row('Новых карточек',fmt(create)):'')+
-      (!stock?row('Обновить',E(fieldLabel())):'')+(d.pricing.source?row(stock?'Цена новых карточек':'Цена продажи',E(d.pricing_label)):'')+row('Выбрано позиций',fmt(d.selected))+row('Будет пропущено',fmt(excluded))+(stock?row('Сумма приёмки',receiptSum()):'')+'</div>'+
+      (!stock?row('Обновить',E(fieldLabel())):'')+(d.pricing.source?row(stock?'Цена новых карточек':'Цена продажи',E(d.pricing_label)):'')+row('Выбрано позиций',fmt(d.selected))+row('Будет пропущено',fmt(excluded))+(stock?row('Сумма приёмки',receiptSum()):'')+(normalized()?row('Резерв токенов AI',fmt(d.charge)):'')+'</div>'+
       '<p>'+(stock?'В YCLIENTS будет создан документ прихода.'+(create?' Сначала создадим новые карточки. Они сохранятся, даже если приход не пройдёт.':''):d.indexed?'Цена изменится во всём филиале YCLIENTS, включая другие склады.':'Updater изменит отмеченные поля в выбранных карточках YCLIENTS.')+' Автоматической отмены нет.</p>'+
-      '<form class="stack"><label class="check"><input type="checkbox" required>Я проверил филиал, товары и '+(stock?'количество. Подтверждаю приход.':'новые значения. Подтверждаю запись.')+'</label>'+errorBox+
+      '<form class="stack">'+(normalized()?'<label class="check"><input type="checkbox" name="verified" required><span>Сверил распознанные строки с оригиналом. За каждый подтверждённый товар из AI-таблицы спишется 1 токен, всего до '+fmt(d.charge)+'.</span></label>':'')+'<label class="check"><input type="checkbox" required>Я проверил филиал, товары и '+(stock?'количество. Подтверждаю приход.':'новые значения. Подтверждаю запись.')+'</label>'+errorBox+
       '<div class="actions"><button type="button" class="btn" data-close>Отмена</button><button class="btn primary">'+(stock?'Принять товары':'Обновить товары')+'</button></div></form>';
     $('form',dlg).onsubmit=e=>{
       e.preventDefault();
-      change('launch',{confirm:true,count:d.selected,amount:d.amount,create,warehouse:d.warehouse,invoice:d.invoice},dlg,reset);
+      change('launch',{confirm:true,verified:!!e.target.verified?.checked,charge:d.charge,count:d.selected,amount:d.amount,create,warehouse:d.warehouse,invoice:d.invoice},dlg,reset);
     };
     dlg.showModal();
   }
@@ -720,6 +741,9 @@
       case 'next':page=Math.min(d.pages,page+1);load();break;
       case 'warehouse':warehouse();break;
       case 'source':original(Number(Object.keys(d.selection||{})[0]||0));break;
+      case 'clean':original(Number(Object.keys(d.selection||{})[0]||0),null,null,true);break;
+      case 'regular':window.confirmAction('Вернуться к исходным столбцам Excel? Ручные правки и правила будут сброшены. Повторный запуск AI потребует новой загрузки. Токены не спишутся.',()=>change('edit',{action:'regular'},null,reset),'Перейти к Excel');break;
+      case 'reload':load();break;
       case 'mapping':mapping();break;
       case 'pricing':pricing();break;
       case 'fields':pickFields();break;

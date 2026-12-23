@@ -20,12 +20,25 @@ class Account(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="account")
     until = models.DateTimeField(default=trial_end)
     trial = models.BooleanField(default=True)
+    tokens = models.PositiveIntegerField(default=0)
+    held_tokens = models.PositiveIntegerField(default=0)
     created = models.DateTimeField(auto_now_add=True)
     display_name = models.CharField(max_length=80, blank=True)
     last_activity = models.DateTimeField(default=timezone.now)
     active_connection = models.ForeignKey(
         "Connection", null=True, on_delete=models.SET_NULL, related_name="active_for"
     )
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(held_tokens__lte=models.F("tokens")), name="held_within_balance"
+            )
+        ]
+
+    @property
+    def available_tokens(self):
+        return self.tokens - self.held_tokens
 
     @property
     def allowed(self):
@@ -145,6 +158,10 @@ class Run(models.Model):
     fingerprint = models.CharField(max_length=64, blank=True, db_index=True)
     pricing = models.JSONField(default=dict)
     indexed = models.BooleanField(default=False)
+    ai_mode = models.BooleanField(default=False)
+    ai_status = models.CharField(max_length=16, blank=True)
+    ai_reserved = models.PositiveIntegerField(default=0)
+    ai_charged = models.PositiveIntegerField(default=0)
     write_fields = models.JSONField(default=list)
     storages = models.JSONField(default=list)
     selection = models.JSONField(default=dict)
@@ -215,6 +232,7 @@ class Line(models.Model):
     state = models.CharField(max_length=16, default="review")
     changed = models.DateTimeField(null=True)
     created_good = models.BooleanField(default=False)
+    ai_used = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["seq"]
@@ -360,3 +378,42 @@ class AIRequest(models.Model):
     # Upper estimate at peak prices, in millionths of a US dollar.
     units = models.PositiveIntegerField()
     duration_ms = models.PositiveIntegerField(default=0)
+
+
+class TokenOrder(models.Model):
+    """Test checkout. Only a separate owner action can credit the account."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="token_orders")
+    created = models.DateTimeField(auto_now_add=True)
+    amount = models.PositiveIntegerField()
+    state = models.CharField(default="pending", max_length=12)
+    decided = models.DateTimeField(null=True)
+
+    class Meta:
+        ordering = ["-created"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user"], condition=Q(state="pending"), name="one_token_request"
+            ),
+            models.CheckConstraint(condition=Q(amount__gt=0, amount__lte=100000), name="token_order_range"),
+        ]
+
+
+class TokenEntry(models.Model):
+    """One credit per checkout, one debit per confirmed run, retained after history expiry."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="token_entries")
+    actor = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name="+")
+    run = models.OneToOneField(Run, on_delete=models.SET_NULL, null=True)
+    order = models.OneToOneField(TokenOrder, on_delete=models.SET_NULL, null=True)
+    created = models.DateTimeField(auto_now_add=True)
+    delta = models.IntegerField()
+    balance = models.PositiveIntegerField()
+
+    class Meta:
+        ordering = ["-created"]
+        constraints = [
+            models.CheckConstraint(condition=~Q(delta=0), name="nonzero_token_entry"),
+        ]

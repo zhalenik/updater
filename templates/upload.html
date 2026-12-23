@@ -13,11 +13,25 @@
   {% else %}
     <form method="post" id="upload" data-limit="{{file_policy.megabytes}}" enctype="multipart/form-data" action="/api/upload/">{% csrf_token %}
       <input type="hidden" name="branch" value="{{branch.id}}"><input type="hidden" name="kind" value="{{nav}}">
+      {% if document_ai %}
+        <div class="ai-mode">
+          <div class="ai-mode-top">
+            <label class="check"><input type="checkbox" name="ai_mode" id="ai-mode" value="1" autocomplete="off" {% if not account.available_tokens %}disabled{% endif %}>
+              <span><b>AI-режим</b><small>Сложные Excel и PDF до 10 страниц</small></span>
+            </label>
+            <a class="link" href="/app/billing/#tokens">{% if account.available_tokens %}Токены · {{account.available_tokens}}{% else %}Получить токены{% endif %}</a>
+          </div>
+          <div id="ai-info" hidden>
+            <p>DeepSeek выделит позиции из документа и подберёт карточки. Проверка бесплатна. Спишем 1 токен за каждый подтверждённый товар. Перед загрузкой удалите персональные данные и лишние реквизиты.</p>
+            <label class="check"><input type="checkbox" name="ai_consent" value="1" id="ai-consent" autocomplete="off"><span>Разрешаю передать DeepSeek содержимое ячеек Excel или изображения страниц PDF и названия, артикулы и штрихкоды подходящих товаров. <a href="/legal/policy/" target="_blank" rel="noopener">Подробнее</a></span></label>
+          </div>
+        </div>
+      {% endif %}
       <input type="file" id="file" name="file" accept=".xls,.xlsx" hidden>
       <div class="drop" id="drop">
         <div class="file-art" aria-hidden="true"><div class="paper"><i></i><i></i><i></i><i></i><i></i><i></i><b>X</b></div></div>
         <h2>Перетащите {% if receipt %}накладную{% else %}прайс{% endif %} сюда</h2>
-        <p>Одна книга XLS или XLSX до {{file_policy.megabytes}} МБ</p>
+        <p id="formats">Одна книга XLS или XLSX до {{file_policy.megabytes}} МБ</p>
         <button id="browse" class="btn primary large" type="button">{% icon 'upload' 18 %}Выбрать файл</button>
       </div>
       <input type="hidden" name="keep_days" value="{{file_policy.days|stringformat:'d'}}">

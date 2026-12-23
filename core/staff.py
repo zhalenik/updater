@@ -1,4 +1,5 @@
 import re
+import uuid
 from datetime import timedelta
 from urllib.parse import urlparse
 
@@ -161,7 +162,21 @@ def system(request, section="overview"):
             users = users.filter(user__is_active=False)
         elif status == "expired":
             users = users.filter(until__lte=timezone.now())
+        from .models import TokenOrder
+
+        if status == "tokens":
+            users = users.filter(user__token_orders__state="pending")
         ctx.update(paginate(request, users))
+        accounts = list(ctx["page"])
+        pending = {
+            o.user_id: o
+            for o in TokenOrder.objects.filter(state="pending", user_id__in=[a.user_id for a in accounts])
+        }
+        for a in accounts:
+            a.pending = pending.get(a.user_id)
+            a.credit_id = uuid.uuid4()
+            a.order_id = uuid.uuid4()
+        ctx["token_requests"] = TokenOrder.objects.filter(state="pending").count()
     if section == "logs":
         events = period(Event.objects.select_related("user"), params)
         if val:
@@ -237,6 +252,7 @@ def configure(request):
         if conf.day_cents > conf.month_cents:
             raise UserError("Дневной лимит не может превышать месячный.")
         conf.support = p.get("support") == "1"
+        conf.documents = p.get("documents") == "1"
         conf.save()
         audit(
             "configuration.ai", request.user, f"AI · лимиты {conf.day_cents} и {conf.month_cents} центов."
@@ -305,6 +321,11 @@ def configure(request):
 def manage_user(request, pk):
     require_owner(request)
     account = get_object_or_404(Account.objects.select_for_update(), user_id=pk)
+    if request.POST.get("action") in ("issue", "decline", "grant"):
+        from .tokens import credit
+
+        messages.success(request, credit(request.user, account, request.POST))
+        return redirect("system", section="users")
     if account.user.is_superuser:
         raise UserError("Управление системным администратором недоступно.", 403)
     action = request.POST.get("action")

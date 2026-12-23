@@ -926,3 +926,41 @@ tr[data-href]:hover td{background:#fafbff}
 #chat-message .row{justify-content:space-between}
 .ai-settings{margin-top:18px}
 @media(max-width:590px){.support-person{display:grid}.support-actions{grid-template-columns:1fr}#chat-message .row{flex-wrap:wrap;justify-content:flex-end}}
+
+/* Document recognition and the account balance */
+.ai-mode{border:1px solid var(--line);border-radius:13px;padding:13px 15px}
+.ai-mode:has(#ai-mode:checked){background:#f6f9ff;border-color:#aec6fc}
+.ai-mode-top,.ai-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ai-mode-top .check{align-items:center;font-size:14px}
+.ai-mode-top .link{font-size:13px;white-space:nowrap}
+.ai-mode-top small,.ai-summary small{display:block;color:var(--dim);margin-top:3px;font-size:12px;line-height:1.55;font-weight:450}
+#ai-info p,#ai-info .check{font-size:13px;line-height:1.55;font-weight:440;margin-top:12px}
+#ai-info a{color:var(--blue)}
+#upload .archive-option{margin:0 auto}
+.ai-summary{padding:14px 18px;border-radius:12px;margin:0 0 16px;background:#eef4ff;border:1px solid #d6e4ff}
+.ai-summary b{font-size:14px}
+.ai-summary .plain{color:var(--blue);font-size:13px}
+.ai-balance{margin-left:auto;background:#edf3ff;color:var(--blue);border-radius:6px;padding:3px 7px;font-size:12px}
+#tokens{scroll-margin:80px}
+#tokens .billing-card{align-items:flex-start}
+#tokens .row{width:100%}
+dialog[id^="credit-"]{white-space:normal;text-align:left}
+dialog[id^="credit-"] p{margin:12px 0 20px}
+.empty-sheet .row{gap:10px;justify-content:space-between}
+@media (max-width:640px){
+ .ai-mode{padding:12px}
+ .ai-mode-top{gap:8px}
+ .ai-mode-top .link{margin-left:27px}
+ .ai-summary{padding:13px}
+ .ai-summary .actions{gap:7px}
+}
+
+#src-grid th small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#conversation{scroll-margin-bottom:88px}
+@media(max-width:1100px){
+  #chat-message .row{padding-inline-end:48px}
+}
+@media(max-width:590px){
+  #chat-message .row{display:grid;grid-template-columns:1fr;padding-inline-end:0}
+  #chat-message button{margin-inline-end:45px}
+}

@@ -473,6 +473,10 @@ def parse(raw, ext):
     if len(raw) > MAX_BYTES:
         raise InvalidWorkbook("Файл больше 50 МБ. Разделите его на части.")
     ext = ext.lower()
+    if ext == "pdf":
+        from .pdf import parse_pdf
+
+        return parse_pdf(raw)
     if ext not in ("xls", "xlsx"):
         raise InvalidWorkbook("Поддерживаются только файлы XLS и XLSX.")
     book = Book()

@@ -77,12 +77,34 @@
     if(n.length===10&&n.startsWith('9'))n='7'+n;
     if(n.length===11 && /^[78]/.test(n))phone.value='+7 ('+n.slice(1,4)+') '+n.slice(4,7)+'-'+n.slice(7,9)+'-'+n.slice(9);
   });
+  const topup=$('#topup [name=amount]');
+  if(topup)topup.addEventListener('input',()=>{
+    $('#token-sum').textContent=topup.validity.valid ? Number(topup.value).toLocaleString('ru-RU')+' ₽' : '—';
+  });
   const f=$('#upload');
   if(f) {
     const drop=$('#drop'), input=$('#file'), loading=$('#uploading'), error=$('#upload-error');
+    const mode=$('#ai-mode'),consent=$('#ai-consent');
+    const syncMode=()=>{
+      const active=!!mode?.checked;
+      if(consent){
+        if(!active)consent.checked=false;
+        $('#ai-info').hidden=!active;
+        consent.disabled=!active;
+        mode.setAttribute('aria-expanded',String(active));
+      }
+      input.accept=active?'.xls,.xlsx,.pdf':'.xls,.xlsx';
+      $('#formats').textContent=(active?'XLS, XLSX или PDF до ':'Одна книга XLS или XLSX до ')+f.dataset.limit+' МБ';
+      $('#browse').disabled=active&&!consent.checked;
+    };
+    mode?.addEventListener('change',()=>{error.hidden=true;syncMode();});
+    consent?.addEventListener('change',()=>{error.hidden=true;syncMode();});
+    window.addEventListener('pageshow',syncMode);
+    syncMode();
     let busy=false;
     const fail=(msg,url)=>{
-      busy=false; drop.hidden=false;loading.hidden=true;error.hidden=false;
+      busy=false; drop.hidden=false;loading.hidden=true;error.hidden=false;input.value='';
+      if(mode)mode.closest('.ai-mode').hidden=false;
       error.textContent=msg;
       if(url && /^\/app\/runs\/[a-f0-9-]+\/$/.test(url)){
         const a=document.createElement('a');a.textContent='Подробнее';a.href=url;error.append(a);
@@ -90,11 +112,17 @@
     };
     function upload(files){
       if(busy||!files?.length)return;
-      if(files.length!==1)return fail('Загрузите одну книгу за раз.');
+      if(files.length!==1)return fail('Загрузите один документ за раз.');
+      if(mode?.checked&&!consent.checked){consent.focus();return fail('Подтвердите передачу данных в DeepSeek перед загрузкой.');}
       const file=files[0];
-      if(!/\.xlsx?$/i.test(file.name))return fail('Выберите файл Excel с расширением .xls или .xlsx.');
+      if(/\.pdf$/i.test(file.name)&&!mode?.checked){
+        input.value='';
+        return fail(mode?'Для PDF включите AI-режим и подтвердите передачу документа.':'PDF доступен при включённом AI-режиме. Загрузите Excel.');
+      }
+      if(!/\.(?:xlsx?|pdf)$/i.test(file.name))return fail('Выберите XLS, XLSX или PDF для AI-режима.');
       if(!file.size||file.size>Number(f.dataset.limit)*1024*1024)return fail('Пустой или слишком большой файл. Лимит — '+f.dataset.limit+' МБ.');
       busy=true;drop.hidden=true;loading.hidden=false;error.hidden=true;
+      if(mode)mode.closest('.ai-mode').hidden=true;
       $('#upload-name').textContent=file.name;
       const progress=$('progress',loading);
       progress.value=0;
@@ -105,7 +133,7 @@
       req.upload.onprogress=e=>{
         if(e.lengthComputable){progress.value=Math.round(e.loaded/e.total*100);$('#upload-status').textContent='Загружено '+progress.value+'%';}
       };
-      req.upload.onload=()=>{progress.removeAttribute('value');$('#upload-status').textContent='Проверяем содержимое книги…';};
+      req.upload.onload=()=>{progress.removeAttribute('value');$('#upload-status').textContent='Проверяем содержимое документа…';};
       req.onerror=req.ontimeout=()=>fail('Потеряно соединение. Проверьте историю перед повторной загрузкой.');
       req.onload=()=>{
         if(req.status===201 && req.response?.url)location.assign(req.response.url);

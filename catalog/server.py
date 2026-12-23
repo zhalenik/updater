@@ -32,7 +32,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = self.headers.get("Content-Length", "")
-        if self.path not in ("/xls", "/xlsx") or not length.isdecimal() or len(length) > 9:
+        if self.path not in ("/xls", "/xlsx", "/pdf") or not length.isdecimal() or len(length) > 9:
             self.send(400)
             return
         if not 0 < int(length) <= MAX_BYTES:

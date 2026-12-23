@@ -65,7 +65,8 @@ def source(request, job):
             raise UserError(str(exc)) from exc
     else:
         raise UserError("Просмотр доступен в черновике и после завершения операции.", 409)
-    if book.get("pages"):
+    clean = request.GET.get("clean") == "1" or request.GET.get("sample") == "1"
+    if book.get("pages") and not clean:
         i = integer(request.GET.get("sheet", "0"), 0, len(book["pages"]) - 1)
         if request.GET.get("image") == "1":
             return HttpResponse(
@@ -74,9 +75,11 @@ def source(request, job):
         return JsonResponse(
             {"index": i, "pdf": True, "sheets": [f"Страница {n + 1}" for n in range(len(book["pages"]))]}
         )
-    tabs = book["sheets"]
+    tabs = book["sheets"] if clean else book.get("original_sheets", book["sheets"])
     i = integer(request.GET.get("sheet", "0"), 0, len(tabs) - 1)
     sheet = tabs[i]
+    if not sheet["width"]:
+        raise UserError("Нет распознанной таблицы на этой странице.")
     width = max([sheet["width"]] + [m[3] + 1 for m in sheet.get("merges", [])])
     size = min(80, max(20, 7200 // width))
     q = norm(request.GET.get("q", "")[:100])
@@ -122,6 +125,7 @@ def source(request, job):
             "rows": part,
             "formulas": {str(n): formulas[str(n)] for n, _ in part if str(n) in formulas},
             "columns": [column_name(str(col)) for col in range(width)],
+            "headings": [c["label"] for c in sheet.get("spec", {}).get("columns", [])],
             "merges": merges,
             "page": page,
             "pages": pages,

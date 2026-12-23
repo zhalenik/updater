@@ -28,7 +28,7 @@
     <a href="/app/history/" {% if nav == "history" %}aria-current="page"{% endif %}>{% icon "history" %}История</a>
     <span class="nav-title">Мой кабинет</span>
     <a href="/app/connections/" {% if nav == "connections" %}aria-current="page"{% endif %}>{% icon "link" %}Подключения</a>
-    <a href="/app/billing/" {% if nav == "billing" %}aria-current="page"{% endif %}>{% icon "card" %}Подписка</a>
+    <a href="/app/billing/" {% if nav == "billing" %}aria-current="page"{% endif %}>{% icon "card" %}Подписка{% if account.tokens %}<span class="ai-balance" title="Доступно токенов AI">{{account.available_tokens}}</span>{% endif %}</a>
     <a href="/app/support/" {% if nav == "support" %}aria-current="page"{% endif %}>{% icon "support" %}Поддержка {% if unread %}<b class="badge">{{unread}}</b>{% endif %}</a>
     {% if user.is_superuser %}<a href="/system/" {% if nav == "staff" %}aria-current="page"{% endif %}>{% icon 'chart' %}Управление {% if staff_unread %}<b class="badge">{{staff_unread}}</b>{% endif %}</a>{% endif %}
   </nav>

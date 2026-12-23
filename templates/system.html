@@ -39,6 +39,7 @@
 <small>Оценка по максимальной цене Flash, с резервами на незавершённые запросы. Реальный счёт провайдера может отличаться. Расчёт с полуночи по Москве.</small>
 <form action="/system/settings/save/" method="post" class="stack ai-settings">{% csrf_token %}<input type="hidden" name="action" value="ai">
 <label class="check"><input type="checkbox" name="support" value="1" {% if ai_config.support %}checked{% endif %}>AI-помощник в поддержке</label>
+<label class="check"><input type="checkbox" name="documents" value="1" {% if ai_config.documents %}checked{% endif %}>AI-разбор прайсов и накладных</label>
 <div class="equal-grid">
 <label>Лимит на день, центы США<input type="number" min="0" max="10000" required name="day_cents" value="{{ai_config.day_cents|stringformat:'d'}}"></label>
 <label>Лимит на месяц, центы США<input type="number" min="0" max="100000" required name="month_cents" value="{{ai_config.month_cents|stringformat:'d'}}"></label>
@@ -73,7 +74,7 @@
 <label class="search">{% icon "search" 17 %}<input name="q" value="{{request.GET.q}}" placeholder="Поиск" aria-label="Поиск"></label>
 <select name="status" aria-label="Статус">
 <option value="">Все статусы</option>
-{% if section == "users" %}<option value="expired" {% if request.GET.status == 'expired' %}selected{% endif %}>Истекла подписка</option><option value="blocked" {% if request.GET.status == 'blocked' %}selected{% endif %}>Заблокированы</option>
+{% if section == "users" %}<option value="tokens" {% if request.GET.status == 'tokens' %}selected{% endif %}>Заявки на токены · {{token_requests}}</option><option value="expired" {% if request.GET.status == 'expired' %}selected{% endif %}>Истекла подписка</option><option value="blocked" {% if request.GET.status == 'blocked' %}selected{% endif %}>Заблокированы</option>
 {% elif section == "runs" %}{% for k,v in states %}<option value="{{k}}" {% if request.GET.status == k %}selected{% endif %}>{{v}}</option>{% endfor %}
 {% elif section == "tickets" %}<option value="human" {% if request.GET.status == 'human' %}selected{% endif %}>У сотрудника</option><option value="assistant" {% if request.GET.status == 'assistant' %}selected{% endif %}>С AI</option><option value="open" {% if request.GET.status == 'open' %}selected{% endif %}>Открыты</option><option value="closed" {% if request.GET.status == 'closed' %}selected{% endif %}>Закрыты</option>
 {% else %}<option value="error" {% if request.GET.status == 'error' %}selected{% endif %}>Ошибка</option><option value="warning" {% if request.GET.status == 'warning' %}selected{% endif %}>Предупреждение</option><option value="info" {% if request.GET.status == 'info' %}selected{% endif %}>Информация</option>{% endif %}
@@ -82,16 +83,24 @@
 <button class="btn">Применить</button>{% if request.GET %}<a href="/system/{{section}}/">Сбросить</a>{% endif %}
 </form>
 {% if section == "users" %}
-<div class="table-wrap panel"><table><thead><tr><th>Пользователь</th><th>Последний вход в кабинет</th><th>Загрузки / позиции</th><th>Подписка до</th><th>Управление</th></tr></thead><tbody>
+<div class="table-wrap panel"><table><thead><tr><th>Пользователь</th><th>Последний вход в кабинет</th><th>Загрузки / позиции</th><th>Подписка до</th><th>Токены AI</th><th>Управление</th></tr></thead><tbody>
 {% for a in page %}<tr><td><b>{{a.user.username}}</b><small>{{a.display_name}} · № {{a.user_id}}</small></td>
 <td>{{a.last_activity|date:"d.m.Y H:i"}}<small>С {{a.created|date:"d.m.Y"}}</small></td>
 <td><a href="/system/runs/?account={{a.user_id}}">{{a.total}} / {{a.done|default:0}}</a><small><a href="/system/logs/?account={{a.user_id}}">События</a></small></td><td>{{a.until|date:"d.m.Y"}}<small>{% if not a.user.is_active %}Заблокирован{% elif a.trial %}Пробный период{% else %}Подписка{% endif %}</small></td>
+<td><button class="btn tiny" data-dialog="credit-{{a.user_id}}">{{a.available_tokens}} · {% if a.pending %}Заявка на {{a.pending.amount}}{% else %}Начислить{% endif %}</button>{% if a.held_tokens %}<small>В резерве {{a.held_tokens}}</small>{% endif %}
+<dialog id="credit-{{a.user_id}}"><div class="dialog-top"><h2>Баланс AI</h2><button data-close class="plain" aria-label="Закрыть">{% icon "close" %}</button></div>
+<p>{{a.user.username}} · № {{a.user_id}}<br>На счёте {{a.tokens}} · доступно {{a.available_tokens}}</p>
+{% if a.pending %}<form action="/system/users/{{a.user_id}}/" method="post" class="stack" data-once>{% csrf_token %}<input type="hidden" name="order" value="{{a.pending.pk}}"><input type="hidden" name="request_id" value="{{a.order_id}}">
+<div class="notice warn">Заявка от {{a.pending.created|date:"j E, H:i"}} на {{a.pending.amount}} тестовых токенов. Оплаты не было.</div>
+<div class="actions"><button name="action" value="issue" class="btn primary">Начислить {{a.pending.amount}}</button><button name="action" value="decline" class="btn">Отклонить</button></div></form>
+{% else %}<form action="/system/users/{{a.user_id}}/" method="post" class="stack" data-confirm="Зачислить тестовые токены пользователю № {{a.user_id}}?">{% csrf_token %}<input type="hidden" name="request_id" value="{{a.credit_id}}"><input type="hidden" name="action" value="grant">
+<label>Начислить без оплаты<input type="number" step="1" min="1" max="100000" required name="amount" placeholder="Токены"></label><button class="btn primary">Начислить токены</button></form>{% endif %}</dialog></td>
 <td>{% if not a.user.is_superuser %}<div class="actions"><form method="post" action="/system/users/{{a.user_id}}/" data-confirm="Продлить доступ пользователю {{a.user.username}} на месяц без оплаты?">{% csrf_token %}<button class="btn tiny" name="action" value="extend">+ месяц</button></form><form method="post" action="/system/users/{{a.user_id}}/" data-confirm="Изменить доступ пользователя {{a.user.username}}?">{% csrf_token %}{% if a.user.is_active %}<button name="action" value="block" class="plain danger">Ограничить</button>{% else %}<button name="action" value="restore" class="plain">Разрешить</button>{% endif %}</form></div>{% else %}Администратор{% endif %}</td></tr>
-{% empty %}<tr><td colspan="5">Пользователи не найдены.</td></tr>{% endfor %}</tbody></table></div>
+{% empty %}<tr><td colspan="6">Пользователи не найдены.</td></tr>{% endfor %}</tbody></table></div>
 {% elif section == "runs" %}
 <div class="table-wrap panel"><table><thead><tr><th>Запуск</th><th>Пользователь</th><th>Данные</th><th>Статус</th><th>Результат</th></tr></thead><tbody>
 {% for r in page %}<tr><td>{{r.get_kind_display}} · {{r.pk|stringformat:"s"|slice:":8"}}<small>{{r.created|date:"d.m.Y H:i:s"}}</small></td><td>{{r.user.username}}<small>{{r.branch}}</small></td>
-<td>{{r.filename}}<small>{{r.size|filesizeformat}}</small></td><td><span class="pill {{r.state}}">{{r.get_state_display}}</span></td><td>{{r.succeeded}} из {{r.total}}<small>{{r.message}}</small></td></tr>
+<td>{{r.filename}}<small>{{r.size|filesizeformat}}</small></td><td><span class="pill {{r.state}}">{{r.get_state_display}}</span></td><td>{{r.succeeded}} из {{r.total}}{% if r.ai_mode %}<small>AI · списано {{r.ai_charged}} · в резерве {{r.ai_reserved}}</small>{% endif %}<small>{{r.message}}</small></td></tr>
 {% empty %}<tr><td colspan="5">Запусков не найдено.</td></tr>{% endfor %}</tbody></table></div>
 {% elif section == "logs" %}{% include 'events.html' with events=page %}
 {% elif section == "tickets" %}

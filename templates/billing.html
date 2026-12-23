@@ -1,12 +1,12 @@
 {% extends "base.html" %}{% load ui %}
 {% block title %}Подписка{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>Подписка</h1><p>Один тариф для обновления цен и приёмки товаров.</p></div></div>
+<div class="page-head"><div><h1>Подписка</h1><p>Управление доступом и балансом AI.</p></div></div>
 <div class="import-grid">
   <section class="panel billing-card">
     <div class="row"><div class="tile">{% icon 'card' 25 %}</div><span class="pill {% if account.allowed %}green{% endif %}">{% if user.is_superuser %}Системный доступ{% elif not account.allowed %}Истекла{% elif account.trial %}Пробный период{% else %}Активна{% endif %}</span></div>
     <h2>{{price}} ₽ <small>в месяц</small></h2>
-    <p>{% if user.is_superuser %}Администратору доступны все функции без оплаты.{% elif account.allowed %}Доступ до {{account.until|date:"j E Y, H:i"}} МСК.{% else %}Продлите доступ для работы с прайсами и накладными.{% endif %}</p>
+    <p>{% if user.is_superuser %}Подписка администратора бессрочная. Баланс AI учитывается отдельно.{% elif account.allowed %}Доступ до {{account.until|date:"j E Y, H:i"}} МСК.{% else %}Продлите доступ для работы с прайсами и накладными.{% endif %}</p>
     {% if not user.is_superuser and can_renew %}<button class="btn primary large" data-dialog="payment">Продлить через ЮMoney {% icon 'right' 17 %}</button>{% endif %}
   </section>
   <section class="panel guide">
@@ -14,6 +14,42 @@
     <div class="notice warn">{% icon 'info' %}<span>Тестовая оплата. ЮMoney пока не подключён, деньги не списываются. Автопродления нет.</span></div>
   </section>
 </div>
+<section class="section" id="tokens">
+  <div class="import-grid">
+    <article class="panel billing-card">
+      <div class="row"><b>Токены AI</b><span class="pill">1 ₽ = 1 токен</span></div>
+      <h2>{{ account.available_tokens }} <small>доступно</small></h2>
+      {% if account.held_tokens %}<p>В резерве {{ account.held_tokens }} из {{ account.tokens }}. После сверки с YCLIENTS освободим остаток.</p>{% endif %}
+      {% for hold in holds %}<a href="/app/runs/{{hold.pk}}/" class="link">{{hold.filename|truncatechars:36}} · {{hold.ai_reserved}}</a>{% endfor %}
+      {% if pending %}
+        <p>Заявка на {{pending.amount}} токенов ожидает решения администратора. Денежных списаний нет.</p>
+        <form method="post" data-confirm="Отозвать заявку на токены?">{% csrf_token %}<input type="hidden" name="order" value="{{pending.pk}}"><button class="btn" name="action" value="withdraw">Отозвать заявку</button></form>
+      {% else %}
+        {% if decision.state == "declined" %}<small>Заявка от {{decision.created|date:"j E"}} отклонена. Напишите нам в поддержку.</small>{% endif %}
+        <button class="btn primary" data-dialog="topup">Пополнить баланс {% icon "right" 16 %}</button>
+      {% endif %}
+    </article>
+    <aside class="panel guide">
+      <h2>Как списываются токены</h2>
+      <p>Один обновлённый или принятый товар в AI-режиме стоит 1 токен, независимо от количества единиц и полей. Загрузка, сверка и повторный расчёт бесплатны.</p>
+      <p>При запуске резервируем токены на выбранные позиции. Списываем только за подтверждённые операции. Обычный Excel и чат поддержки токены не расходуют.</p>
+      {% if not document_ai %}<div class="notice warn">AI-разбор документов временно отключён.</div>{% endif %}
+    </aside>
+  </div>
+</section>
+{% if movements %}<section class="section"><h2>Последние операции с токенами</h2><div class="panel table-wrap"><table>
+  <thead><tr><th>Дата, МСК</th><th>Операция</th><th>Изменение</th><th>Баланс</th></tr></thead>
+  <tbody>{% for m in movements %}<tr><td>{{m.created|date:"d.m.Y H:i"}}</td><td>{% if m.run %}<a href="/app/runs/{{m.run_id}}/">{{m.run.filename|truncatechars:45}}</a>{% elif m.delta < 0 %}AI-обработка документа{% elif m.order_id %}Тестовая заявка{% else %}Начисление администратора{% endif %}</td><td><b>{% if m.delta > 0 %}+{% endif %}{{m.delta}}</b></td><td>{{m.balance}}</td></tr>{% endfor %}</tbody>
+</table></div></section>{% endif %}
+<dialog id="topup"><div class="dialog-top"><h2>Пополнить баланс AI</h2><button data-close class="plain" aria-label="Закрыть">{% icon 'close' %}</button></div>
+  <form method="post" class="stack" data-once>{% csrf_token %}<input type="hidden" name="action" value="tokens"><input type="hidden" name="request_id" value="{{token_request_id}}">
+    <label>Количество токенов<input type="number" step="1" min="1" max="100000" name="amount" value="100" required></label>
+    <div class="pair"><span>По курсу 1 ₽ за токен</span><b id="token-sum">100 ₽</b></div>
+    <div class="notice warn">ЮMoney в тестовом режиме. Деньги не спишутся. Заявка поступит администратору, который может выдать тестовые токены.</div>
+    <label class="check"><input type="checkbox" name="agree" value="1" required><span>Принимаю <a href="/legal/terms/" target="_blank" rel="noopener">условия</a>. Токены используются только в этом аккаунте, без обмена и возврата, кроме случаев, предусмотренных законом.</span></label>
+    <button class="btn primary">Отправить заявку</button>
+  </form>
+</dialog>
 <section class="section"><h2>История продлений</h2><div class="panel table-wrap"><table><thead><tr><th>Дата</th><th>Период доступа</th><th>Сумма</th><th>Статус</th></tr></thead><tbody>
 {% for payment in entries %}<tr><td>{{payment.created|date:"d.m.Y"}}</td><td>{{payment.start|date:"d.m.Y"}} — {{payment.end|date:"d.m.Y"}}</td><td>{{payment.amount}} ₽</td><td><span class="pill">Без списания</span></td></tr>{% empty %}<tr><td colspan="4">Продлений пока нет.</td></tr>{% endfor %}</tbody></table></div></section>
 <dialog id="payment"><div class="dialog-top"><h2>Тестовое продление</h2><button data-close class="plain" aria-label="Закрыть">{% icon 'close' %}</button></div><p>ЮMoney · {{price}} ₽ за месяц. Деньги не будут списаны.</p><form method="post" class="stack" data-once>{% csrf_token %}<input type="hidden" name="request_id" value="{{request_id}}"><label class="check"><input type="checkbox" name="agree" value="1" required>Подтверждаю продление на один месяц в тестовом режиме.</label><button class="btn primary">Продлить без списания</button></form></dialog>

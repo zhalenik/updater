@@ -3,6 +3,7 @@ from django.urls import path
 from . import (
     archive,
     connections,
+    documents,
     identity,
     imports,
     indexing,
@@ -42,6 +43,7 @@ urlpatterns = [
     path("app/runs/<uuid:job>/original/", archive.file, name="original"),
     path("app/runs/<uuid:job>/labels/", labels.labels, name="labels"),
     path("example/<str:kind>/", imports.example, name="example"),
+    path("app/runs/<uuid:job>/clean/", documents.plain, name="clean"),
     path("api/upload/", imports.upload, name="upload"),
     path("api/runs/<uuid:job>/", imports.state, name="state"),
     path("api/runs/<uuid:job>/source/", source.source, name="source"),

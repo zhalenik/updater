@@ -28,8 +28,8 @@ from .security import UserError, api, audit, digest, payload, positive, seal, ta
 def parse_upload(raw, ext):
     if len(raw) > MAX_BYTES:
         raise InvalidWorkbook("Размер книги превышает 50 МБ.")
-    if ext not in ("xls", "xlsx"):
-        raise InvalidWorkbook("Допустимы только XLS и XLSX.")
+    if ext not in ("xls", "xlsx", "pdf"):
+        raise InvalidWorkbook("Допустимы XLS, XLSX и PDF.")
     if settings.LOCAL and not settings.PARSER_URL:
         from catalog.books import parse
 
@@ -112,6 +112,21 @@ def upload(request):
         note = getattr(request, "upload_error", "Выберите файл Excel.")
         audit("upload.rejected", user, note, level="warning")
         raise UserError(note)
+    ai_mode = request.POST.get("ai_mode") == "1"
+    if file.name.lower().endswith(".pdf") and not ai_mode:
+        raise UserError("Включите AI-режим для разбора PDF и подтвердите передачу документа.")
+    if ai_mode:
+        from .deepseek import enabled
+
+        if request.POST.get("ai_consent") != "1":
+            raise UserError("Для AI-разбора подтвердите передачу данных в DeepSeek.")
+        if not enabled("documents"):
+            raise UserError("AI-режим временно недоступен. Загрузите Excel без AI.")
+        if user.account.available_tokens < 1:
+            raise UserError(
+                "Для AI-режима нужен положительный баланс токенов. Пополните его в разделе «Подписка»."
+            )
+        take(f"aiupload:{user.pk}", 12, 3600)
     raw = file.read(MAX_BYTES + 1)
     file.close()
     run = Run(
@@ -122,6 +137,8 @@ def upload(request):
         branch=conn.title,
         kind=kind,
         filename=file.name[:160],
+        ai_mode=ai_mode,
+        ai_status="pending" if ai_mode else "",
         size=len(raw),
         file_hash=hashlib.sha256(raw).hexdigest(),
         message="Проверяем файл",
@@ -143,6 +160,13 @@ def upload(request):
         if len(raw) > current_policy.megabytes * 1024 * 1024:
             raise UserError(f"Файл больше {current_policy.megabytes} МБ.", 413)
         run.save()
+        if ai_mode:
+            audit(
+                "ai.consent",
+                user,
+                "Подтверждена отправка данных документа и признаков товаров в DeepSeek для сверки.",
+                run,
+            )
         keep = request.POST.get("keep_days")
         saved_days = (
             min(current_policy.days, int(keep))
@@ -162,6 +186,10 @@ def compact(r):
         "id": str(r.pk),
         "kind": r.kind,
         "indexed": r.indexed,
+        "ai": r.ai_status,
+        "pdf": r.filename.lower().endswith(".pdf"),
+        "reserved": r.ai_reserved,
+        "charged": r.ai_charged,
         "fields": list(products.fields(r)),
         "pricing": r.pricing,
         "pricing_label": pricing.describe(r.pricing),
@@ -208,6 +236,7 @@ def line_data(line, run):
         "state": line.state,
         "selected": line.selected,
         "method": line.method,
+        "ai_used": line.ai_used,
         "good": line.good,
         "note": line.note,
         "before": line.before,
@@ -280,6 +309,11 @@ def state(request, job):
         return JsonResponse(data)
     if r.state == "review":
         ref = get_reference(r)
+        if r.ai_status in ("ready", "local"):
+            data.update(
+                available=request.user.account.available_tokens,
+                charge=r.lines.filter(ai_used=True, selected=True).count(),
+            )
         data["options"] = {k: ref[k] for k in ("sheets", "warehouses", "categories", "units")}
         data["create"] = ref["perms"].get("storages_goods_create_access") is True
         data["selection"] = r.selection
@@ -386,7 +420,11 @@ def revise(request, job):
     data = payload(request)
     run = editable(request, job, data)
     action = data.get("action")
-    if action == "mapping":
+    if action == "regular":
+        from .documents import restore
+
+        restore(run)
+    elif action == "mapping":
         if run.indexed:
             raise UserError("При индексации столбцы определяет каталог.")
         book = unseal(run.draft.workbook, f"book:{run.pk}")
@@ -494,6 +532,8 @@ def launch(request, job):
                 raise UserError("Для запуска нужна действующая подписка.", 403)
             lines = list(run.lines.filter(selected=True))
             review.validate_launch(run, lines)
+            if run.ai_status in ("ready", "local") and data.get("verified") is not True:
+                raise UserError("Сверьте распознанные строки с оригиналом и подтвердите результат.")
             if type(data.get("count")) is not int or data.get("count") != len(lines):
                 raise UserError("Состав изменился. Проверьте количество строк.", 409)
             if run.kind == "receipt":
@@ -523,6 +563,9 @@ def launch(request, job):
                         "Такая накладная или этот файл уже отправлялись. Сверьте историю и документы YCLIENTS.",
                         409,
                     )
+            from .tokens import reserve
+
+            reserve(run, lines, data.get("charge"))
             run.lines.filter(selected=True).update(state="pending")
             run.lines.filter(selected=False).update(state="skipped")
             run.state = "queued"

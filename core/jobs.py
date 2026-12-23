@@ -31,7 +31,7 @@ def pulse():
 def touch(run, msg):
     run.updated = timezone.now()
     run.message = msg[:400]
-    Run.objects.filter(pk=run.pk).update(updated=run.updated, message=run.message)
+    Run.objects.filter(pk=run.pk, state=run.state).update(updated=run.updated, message=run.message)
     pulse()
 
 
@@ -64,6 +64,10 @@ def finish(run, state, msg):
         current.lines.all().delete()
         current.stats = {}
     Draft.objects.filter(run=current).delete()
+    if current.ai_reserved:
+        from .tokens import settle
+
+        settle(current)
     current.state = state
     current.finished = current.updated = timezone.now()
     current.message = msg[:400]
@@ -81,15 +85,21 @@ def finish(run, state, msg):
 
 
 @transaction.atomic
-def claim():
+def claim(ai_lane=None):
     qs = Run.objects.filter(state__in=("queued", "preparing")).order_by("updated")
+    if ai_lane is True:
+        qs = qs.filter(state="preparing", ai_status="pending")
+    elif ai_lane is False:
+        qs = qs.exclude(state="preparing", ai_status="pending")
     run = qs.select_for_update(skip_locked=connection.features.has_select_for_update_skip_locked).first()
     if not run:
         return None
     run.updated = timezone.now()
     if run.state == "preparing":
         run.state = "reading"
-        run.message = "Получаем каталог YCLIENTS"
+        run.message = (
+            "Готовим документ для DeepSeek" if run.ai_status == "pending" else "Получаем каталог YCLIENTS"
+        )
     else:
         run.state = "running"
         run.started = run.updated
@@ -99,6 +109,8 @@ def claim():
 
 
 def guard(run, allow_stop=True):
+    if run.state in TERMINAL:
+        raise Stopped()
     valid = Run.objects.filter(
         pk=run.pk,
         state=run.state,
@@ -112,10 +124,9 @@ def guard(run, allow_stop=True):
         valid = valid.filter(stop=False)
     if not valid.exists():
         raise Stopped()
-    if (
-        run.state == "running"
-        and not Account.objects.select_related("user").get(user_id=run.user_id).allowed
-    ):
+    if (run.state == "running" or run.ai_status == "pending") and not Account.objects.select_related(
+        "user"
+    ).get(user_id=run.user_id).allowed:
         raise UserError("Срок подписки закончился. Продлите её перед новым запуском.")
     if (timezone.now() - run.updated).total_seconds() > 12:
         touch(run, run.message)
@@ -136,6 +147,13 @@ def read_draft(run):
     book = unseal(draft.workbook, f"book:{run.pk}")
     if draft.reference:
         ref = unseal(draft.reference, f"catalog:{run.pk}")
+    elif run.ai_status == "pending":
+        from .documents import process
+
+        book, ref = process(run, book)
+        run.selection = review.default_selection(ref)
+        draft.workbook = seal(book, f"book:{run.pk}")
+        draft.reference = seal(ref, f"catalog:{run.pk}")
     else:
         api = connector(run)
         ref = review.reference(
@@ -157,7 +175,8 @@ def read_draft(run):
             raise Stopped()
         current.lines.all().delete()
         Line.objects.bulk_create(lines, batch_size=250)
-        draft.save(update_fields=["reference", "workbook"] if run.indexed else ["reference"])
+        draft.save(update_fields=["reference", "workbook"] if run.indexed or run.ai_mode else ["reference"])
+        current.ai_status = run.ai_status
         current.stats = review.stats(current)
         current.selection = run.selection
         current.storages = ref["warehouses"]
@@ -393,6 +412,8 @@ def execute(run):
         api = connector(run)
         perms = api.permissions()
         lines = list(run.lines.filter(selected=True, state="pending"))
+        if sum(row.ai_used for row in lines) != run.ai_reserved:
+            raise UserError("Резерв токенов изменился. Операция остановлена.")
         if len(lines) != run.total or not lines:
             raise UserError("Состав запуска изменился. Повторите проверку.")
         if run.kind == "price":

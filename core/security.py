@@ -140,12 +140,12 @@ class WorkbookUpload(FileUploadHandler):
             self.request.path != "/api/upload/"
             or self.field_name != "file"
             or not re.fullmatch(
-                r"[^/\\\x00-\x1f\u202a-\u202e\u2066-\u2069\ud800-\udfff]{1,150}\.xlsx?",
+                r"[^/\\\x00-\x1f\u202a-\u202e\u2066-\u2069\ud800-\udfff]{1,150}\.(?:xlsx?|pdf)",
                 self.file_name,
                 re.I,
             )
         ):
-            self.request.upload_error = "Выберите книгу с расширением .xls или .xlsx и коротким именем."
+            self.request.upload_error = "Выберите XLS, XLSX или PDF с коротким именем."
             raise StopUpload()
         self.file = io.BytesIO()
 

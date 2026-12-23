@@ -111,6 +111,11 @@ def month_later(when):
 @require_http_methods(["GET", "POST"])
 def billing(request):
     if request.method == "POST":
+        if request.POST.get("action") in ("tokens", "withdraw"):
+            from .tokens import order
+
+            messages.success(request, order(request.user, request.POST))
+            return redirect("billing")
         if request.POST.get("agree") != "1":
             raise UserError("Подтвердите тестовое продление.")
         try:
@@ -147,6 +152,11 @@ def billing(request):
             "nav": "billing",
             "request_id": str(uuid.uuid4()),
             "entries": request.user.payments.order_by("-created")[:30],
+            "token_request_id": str(uuid.uuid4()),
+            "pending": request.user.token_orders.filter(state="pending").first(),
+            "decision": request.user.token_orders.exclude(state="pending").first(),
+            "movements": request.user.token_entries.select_related("run")[:50],
+            "holds": request.user.runs.filter(ai_reserved__gt=0),
             "can_renew": request.user.account.until <= timezone.now() + timedelta(days=31),
         },
     )

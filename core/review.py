@@ -82,6 +82,17 @@ def reference(api, book, kind, progress):
                     units[str(g[prefix + "_id"])] = g[prefix]
     if not goods and kind == "price":
         raise UserError("Каталог пуст. Для создания карточек используйте приёмку по накладной.")
+    return {
+        "goods": goods,
+        "warehouses": storages,
+        "categories": categories,
+        "units": units,
+        "sheets": layouts(book, goods, kind) if book.get("sheets") and not book.get("pages") else [],
+        "perms": perms,
+    }
+
+
+def layouts(book, goods, kind):
     idx = Index(goods)
     specs = []
     for sheet in book["sheets"]:
@@ -89,18 +100,17 @@ def reference(api, book, kind, progress):
         preview = ((r, row) for r, row in sheet["rows"] if not spec["header"] or r >= spec["header"] - 1)
         spec["preview"] = [[r, {k: v[:90] for k, v in row.items()}] for r, row in islice(preview, 5)]
         specs.append(spec)
-    return {
-        "goods": goods,
-        "warehouses": storages,
-        "categories": categories,
-        "units": units,
-        "sheets": specs,
-        "perms": perms,
-    }
+    return specs
 
 
 def default_selection(ref):
     specs = ref["sheets"]
+    if ref.get("normalized"):
+        return {
+            str(i): {k: s[k] for k in ("mapping", "header", "uncertain")}
+            for i, s in enumerate(specs)
+            if not s.get("empty")
+        }
     chosen = max(range(len(specs)), key=lambda i: specs[i]["score"])
     spec = specs[chosen]
     return {str(chosen): {k: spec[k] for k in ("mapping", "header", "uncertain")}}
@@ -112,6 +122,8 @@ def mappings(book, proposed, kind):
     out = {}
     for i, tab in enumerate(book["sheets"]):
         if str(i) in proposed:
+            if not tab["rows"]:
+                raise UserError("На выбранном листе нет распознанных позиций.")
             try:
                 out[str(i)] = validate_mapping(tab, proposed[str(i)], kind)
             except ValueError as exc:
@@ -228,7 +240,15 @@ def prepare(run, book, ref):
                 excluded=bool(saved and saved.excluded),
             )
             lines.append(line)
-            g, line.method, line.candidates, reason = idx.find(src)
+            local = idx.find(src)
+            ai_warning = ""
+            if book.get("normalized"):
+                from .ai_match import reconcile
+
+                line.ai_used = run.ai_status == "ready" and str(n) not in tab["restored"]
+                ai_warning = tab["flags"].get(str(n), "")
+                local = reconcile(tab, n, spec, local, idx)
+            g, line.method, line.candidates, reason = local
             if run.indexed:
                 g = idx.items.get(tab["ids"][n - 1])
                 line.method, line.candidates, reason = "catalog", [], ""
@@ -241,13 +261,19 @@ def prepare(run, book, ref):
                 errors.append("Ошибка Excel в поле товара.")
             if not any(key(src.get(f), f) for f in IDENTITY):
                 errors.append("Нет признаков для поиска товара.")
-            warnings = [reason] if reason else []
+            warnings = [s for s in (reason, ai_warning) if s]
             if g:
                 try:
                     warnings += existing(line, g, run, values, ref["perms"], idx=idx)
                 except UserError as exc:
                     errors.append(str(exc))
             if errors:
+                if (
+                    errors == ["Нет цены для обновления."]
+                    and run.kind == "price"
+                    and not set(spec["mapping"]).intersection(PRICES)
+                ):
+                    errors = [products.FIELD_NOTE]
                 line.group = "error"
                 line.note = " ".join(errors)[:400]
             elif g and not line.after and run.kind == "price":
