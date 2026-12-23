@@ -1,4 +1,4 @@
-"""Service credits. Independent of DeepSeek usage. Mutations hold the account row lock."""
+"""Service credits. Independent of provider usage. Mutations hold the account row lock."""
 
 import re
 import uuid

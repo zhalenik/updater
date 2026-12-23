@@ -113,7 +113,7 @@
     function upload(files){
       if(busy||!files?.length)return;
       if(files.length!==1)return fail('Загрузите один документ за раз.');
-      if(mode?.checked&&!consent.checked){consent.focus();return fail('Подтвердите передачу данных в DeepSeek перед загрузкой.');}
+      if(mode?.checked&&!consent.checked){consent.focus();return fail('Подтвердите передачу данных внешнему AI-агенту перед загрузкой.');}
       const file=files[0];
       if(/\.pdf$/i.test(file.name)&&!mode?.checked){
         input.value='';

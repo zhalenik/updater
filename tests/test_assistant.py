@@ -44,9 +44,13 @@ class SupportAI(Flow):
         data = self.client.get(self.path, {"refresh": "1", "since": first}).json()
         self.assertEqual(len(data["messages"]), 1)
         self.assertTrue(data["messages"][0]["assistant"])
-        self.assertContains(self.client.get(self.path), "AI-помощник")
-        self.client.post(self.path, {"action": "handoff"})
-        self.client.post(self.path, {"action": "handoff"})
+        self.assertContains(self.client.get(self.path), "Бот ·")
+        self.assertNotContains(self.client.get(self.path), "Позвать сотрудника")
+        self.client.post(self.path, {"body": "Оператор, оператор, пожалуйста!"})
+        t.refresh_from_db()
+        self.assertEqual(t.route, "pending")
+        self.assertFalse(Mail.objects.exists())
+        self.client.post(self.path, {"body": "Соедините с живым человеком"})
         t.refresh_from_db()
         self.assertEqual(t.route, "escalated")
         self.assertEqual(Mail.objects.count(), 1)
@@ -61,8 +65,8 @@ class SupportAI(Flow):
     def test_direct_and_urgent_messages_go_to_person(self):
         for body, channel in [
             ("Как изменить размер?", "human"),
-            ("Соедините с оператором!", "assistant"),
-            ("Позовите человека", "assistant"),
+            ("Нужен возврат оплаты", "assistant"),
+            ("Хочу сообщить об утечке паролей", "assistant"),
             ("Мой пароль 9876", "assistant"),
         ]:
             self.start_chat(body, channel)
@@ -105,7 +109,7 @@ class SupportAI(Flow):
             self.assertFalse(self.ticket.messages.filter(assistant=True).exists())
             self.ticket.delete()
 
-    def test_stalled_chat_and_turn_limit(self):
+    def test_stalled_chat_and_regular_followups(self):
         self.start_chat()
         t = self.ticket
         t.route = "responding"
@@ -122,10 +126,72 @@ class SupportAI(Flow):
             for _ in range(3):
                 self.assertTrue(assistant.work())
                 self.client.post(self.path, {"body": "А что дальше?"})
-            self.assertFalse(assistant.work())
-            self.assertEqual(reply.call_count, 3)
+            self.assertTrue(assistant.work())
+            self.assertEqual(reply.call_count, 4)
+        self.ticket.refresh_from_db()
+        self.assertEqual(self.ticket.route, "answered")
+        self.assertFalse(Mail.objects.exists())
+
+    def test_one_button_auto_route_and_second_request(self):
+        page = self.client.get("/app/support/")
+        self.assertContains(page, "Отправить")
+        self.assertNotContains(page, "Спросить AI")
+        self.assertNotContains(page, "Написать человеку")
+        self.assertNotContains(page, "Позвать сотрудника")
+        self.assertContains(page, "support-v2")
+        self.client.post("/app/support/", {"body": "Позовите оператора", "notice": "support-v2"})
+        t = Ticket.objects.get()
+        path = f"/app/support/{t.pk}/"
+        self.assertEqual(t.route, "pending")
+        self.assertNotContains(self.client.get(path), "Позвать сотрудника")
+        with patch.object(deepseek, "invoke", return_value={"handoff": True, "answer": ""}):
+            self.assertTrue(assistant.work())
+        self.assertTrue(t.messages.last().assistant)
+        self.assertIn("помочь", t.messages.last().body)
+        self.assertFalse(Mail.objects.exists())
+        self.client.post(path, {"body": "Нужна помощь с прайсами"})
+        self.client.post(path, {"body": "Мне всё-таки нужен человек, соедините!"})
+        t.refresh_from_db()
+        self.assertEqual(t.route, "escalated")
+        self.assertEqual(Mail.objects.count(), 1)
+        self.assertFalse(assistant.work())
+        self.assertContains(self.client.get(path), "передано сотруднику")
+
+    def test_person_requests_are_distinct_from_product_questions(self):
+        for phrase in (
+            "соедините с оператором",
+            "оператора",
+            "дайте человека",
+            "хочу общаться с живым специалистом",
+            "позови менеджера",
+            "живую поддержку",
+            "позовите человека, пожалуйста",
+            "не хочу с ботом",
+            "передайте сотруднику",
+        ):
+            self.assertTrue(assistant.wants_person(phrase), phrase)
+        for phrase in (
+            "сколько человек можно подключить?",
+            "оператор связи",
+            "не нужен сотрудник",
+            "права администратора",
+            "Не помогло",
+        ):
+            self.assertFalse(assistant.wants_person(phrase), phrase)
+
+    def test_staff_wins_if_two_requests_arrive_during_answer(self):
+        self.start_chat("Позовите человека")
+
+        def insist(*args, **kwargs):
+            self.client.post(self.path, {"body": "Повторяю, мне нужен оператор!"})
+            return {"answer": "Неактуальный ответ", "handoff": False}
+
+        with patch.object(deepseek, "invoke", side_effect=insist):
+            self.assertTrue(assistant.work())
         self.ticket.refresh_from_db()
         self.assertEqual(self.ticket.route, "escalated")
+        self.assertFalse(self.ticket.messages.filter(assistant=True).exists())
+        self.assertEqual(Mail.objects.count(), 1)
 
     def test_json_request_quota_and_failure_accounting(self):
         def call():

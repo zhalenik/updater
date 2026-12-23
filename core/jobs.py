@@ -98,7 +98,9 @@ def claim(ai_lane=None):
     if run.state == "preparing":
         run.state = "reading"
         run.message = (
-            "Готовим документ для DeepSeek" if run.ai_status == "pending" else "Получаем каталог YCLIENTS"
+            "Подготавливаем документ к AI-разбору"
+            if run.ai_status == "pending"
+            else "Получаем каталог YCLIENTS"
         )
     else:
         run.state = "running"

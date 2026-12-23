@@ -22,8 +22,8 @@
             <a class="link" href="/app/billing/#tokens">{% if account.available_tokens %}Токены · {{account.available_tokens}}{% else %}Получить токены{% endif %}</a>
           </div>
           <div id="ai-info" hidden>
-            <p>DeepSeek выделит позиции из документа и подберёт карточки. Проверка бесплатна. Спишем 1 токен за каждый подтверждённый товар. Перед загрузкой удалите персональные данные и лишние реквизиты.</p>
-            <label class="check"><input type="checkbox" name="ai_consent" value="1" id="ai-consent" autocomplete="off"><span>Разрешаю передать DeepSeek содержимое ячеек Excel или изображения страниц PDF и названия, артикулы и штрихкоды подходящих товаров. <a href="/legal/policy/" target="_blank" rel="noopener">Подробнее</a></span></label>
+            <p>AI агент выделит позиции из документа и подберёт карточки. Проверка бесплатна. Спишем 1 токен за каждый подтверждённый товар. Перед загрузкой удалите персональные данные и лишние реквизиты.</p>
+            <label class="check"><input type="checkbox" name="ai_consent" value="1" id="ai-consent" autocomplete="off"><span>Разрешаю передать внешнему AI-агенту содержимое ячеек Excel или изображения страниц PDF и названия, артикулы и штрихкоды подходящих товаров. <a href="/legal/policy/" target="_blank" rel="noopener">Подробнее</a></span></label>
           </div>
         </div>
       {% endif %}

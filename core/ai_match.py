@@ -90,7 +90,7 @@ def propose(run, book, idx, pulse):
     if len(queue) > 35:
         raise AIError("large")
     for pos, batch in enumerate(queue, 1):
-        pulse(f"DeepSeek · сверяем товары с каталогом · блок {pos} из {len(queue)}")
+        pulse(f"AI агент · сверяем товары с каталогом · блок {pos} из {len(queue)}")
         payload = [[j, *item[3]] for j, item in enumerate(batch, 1)]
         reply = deepseek.invoke(run.user, "match", SYSTEM, payload, run=run, max_tokens=1200)
         links = reply.get("links")

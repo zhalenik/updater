@@ -110,7 +110,7 @@ def interpret(run, book, pulse):
     blocks = worksheet_input(book)
     collected = [{} for s in book["sheets"]]
     for b, (i, rows, context) in enumerate(blocks, 1):
-        pulse(f"DeepSeek · читаем прайс или накладную · блок {b} из {len(blocks)}")
+        pulse(f"AI агент · читаем документ · блок {b} из {len(blocks)}")
         tab = book["sheets"][i]
         result = deepseek.invoke(
             run.user,
@@ -163,7 +163,7 @@ def numeric_evidence(value, text, quantity=False):
 def pages(run, book, pulse):
     results = []
     for i, image in enumerate(book["pages"]):
-        pulse(f"DeepSeek · распознаём PDF · страница {i + 1} из {len(book['pages'])}")
+        pulse(f"AI агент · распознаём PDF · страница {i + 1} из {len(book['pages'])}")
         obj = deepseek.invoke(
             run.user, "pdf", PDF, {"mode": run.kind, "page": i + 1}, run=run, image=image, max_tokens=6400
         )

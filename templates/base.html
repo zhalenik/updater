@@ -75,12 +75,9 @@
   <form method="post" action="/app/support/" class="stack" data-once>{% csrf_token %}
     {% if run %}<input type="hidden" name="run" value="{{run.pk}}"><div class="subtle">Приложим номер запуска {{run.pk|stringformat:"s"|slice:":8"}}.</div>{% endif %}
     <label>Чем помочь?<textarea name="body" placeholder="Опишите, что произошло…" rows="5" required maxlength="4000"></textarea></label>
-    <small>Не отправляйте пароли, коды и ключи доступа.</small>
-    {% if support_ai %}
-    <small>«Спросить AI» передаст текст обращения в DeepSeek. Ответ может содержать ошибки. В любой момент можно позвать сотрудника. Токены за чат не списываются.</small>
-    <div class="support-actions"><button class="btn primary" name="channel" value="assistant">{% icon "bolt" 17 %}Спросить AI</button>
-    <button class="btn" name="channel" value="human">Написать человеку</button></div>
-    {% else %}<button class="btn primary">Отправить {% icon 'send' 17 %}</button>{% endif %}
+    <small>Не отправляйте пароли, коды и личные данные. Отправляя сообщение, вы принимаете <a href="/legal/policy/" target="_blank" rel="noopener">условия обработки обращений</a>.</small>
+    {% if support_ai %}<input type="hidden" name="notice" value="support-v2">{% endif %}
+    <button class="btn primary">Отправить {% icon 'send' 17 %}</button>
     <a href="/app/support/" class="center">Мои обращения {% if unread %}({{unread}}){% endif %}</a>
   </form>
   {% else %}

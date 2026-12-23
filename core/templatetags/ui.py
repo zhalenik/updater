@@ -36,7 +36,7 @@ def status(value):
         "run.expired": "Срок истёк",
         "support.message": "Обращение",
         "support.reply": "Ответ",
-        "support.bot": "Ответ AI-помощника",
+        "support.bot": "Ответ бота",
         "support.handoff": "Вызов сотрудника",
         "support.take": "Сотрудник подключился",
         "configuration.ai": "Бюджет AI",

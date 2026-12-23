@@ -33,12 +33,12 @@
 <div class="pair"><span>Отправлено</span><b>{{mail_sent}}</b></div><div class="pair"><span>В очереди</span><b>{{mail_pending}}</b></div><div class="pair"><span>Не отправлено</span><b>{{mail_failed}}</b></div>
 {% if mail_failed %}<form action="/system/settings/save/" method="post" data-confirm="Вернуть все письма без подтверждения в очередь? Почтовый сервер мог принять некоторые из них.">{% csrf_token %}<button class="btn" name="action" value="retry">Повторить отправку</button></form>{% endif %}
 <small>Адрес и пароль меняются в закрытой конфигурации сервера.</small></section></div>
-<section class="section panel"><h2>DeepSeek</h2>
+<section class="section panel"><h2>AI агент</h2>
 <p>{% if ai_ready %}Ключ установлен на сервере.{% else %}Ключ ещё не подключён.{% endif %} За сегодня {{ai_stats.requests}} запросов, из них в чате {{ai_stats.support}}, ошибок {{ai_stats.failed}}. В обработке {{ai_stats.reserved}}.</p>
 <div class="equal-grid"><div class="pair"><span>За день, до</span><b>${{ai_day}}</b></div><div class="pair"><span>За месяц, до</span><b>${{ai_month}}</b></div></div>
-<small>Оценка по максимальной цене Flash, с резервами на незавершённые запросы. Реальный счёт провайдера может отличаться. Расчёт с полуночи по Москве.</small>
+<small>Оценка по максимальной цене модели, с резервами на незавершённые запросы. Реальный счёт провайдера может отличаться. Расчёт с полуночи по Москве.</small>
 <form action="/system/settings/save/" method="post" class="stack ai-settings">{% csrf_token %}<input type="hidden" name="action" value="ai">
-<label class="check"><input type="checkbox" name="support" value="1" {% if ai_config.support %}checked{% endif %}>AI-помощник в поддержке</label>
+<label class="check"><input type="checkbox" name="support" value="1" {% if ai_config.support %}checked{% endif %}>Бот в поддержке</label>
 <label class="check"><input type="checkbox" name="documents" value="1" {% if ai_config.documents %}checked{% endif %}>AI-разбор прайсов и накладных</label>
 <div class="equal-grid">
 <label>Лимит на день, центы США<input type="number" min="0" max="10000" required name="day_cents" value="{{ai_config.day_cents|stringformat:'d'}}"></label>
@@ -105,7 +105,7 @@
 {% elif section == "logs" %}{% include 'events.html' with events=page %}
 {% elif section == "tickets" %}
 <div class="table-wrap panel"><table><thead><tr><th>Обращение</th><th>Пользователь</th><th>Обновлено</th><th>Статус</th><th></th></tr></thead><tbody>
-{% for t in page %}<tr data-href="/system/tickets/{{t.pk}}/"><td><a href="/system/tickets/{{t.pk}}/">{{t.subject}}</a><small>№ {{t.pk|stringformat:"s"|slice:":8"}}</small></td><td>{{t.user.username}}</td><td>{{t.updated|date:"d.m.Y H:i"}}</td><td><span class="pill {% if t.unread_team %}warn{% endif %}">{% if t.closed %}Закрыто{% elif t.bot %}AI-помощник{% elif t.route == "escalated" %}Позвали вас{% elif t.unread_team %}Нужен ответ{% else %}Открыто{% endif %}</span></td><td>{% icon 'next' 16 %}</td></tr>
+{% for t in page %}<tr data-href="/system/tickets/{{t.pk}}/"><td><a href="/system/tickets/{{t.pk}}/">{{t.subject}}</a><small>№ {{t.pk|stringformat:"s"|slice:":8"}}</small></td><td>{{t.user.username}}</td><td>{{t.updated|date:"d.m.Y H:i"}}</td><td><span class="pill {% if t.unread_team %}warn{% endif %}">{% if t.closed %}Закрыто{% elif t.bot %}Бот{% elif t.route == "escalated" %}Позвали вас{% elif t.unread_team %}Нужен ответ{% else %}Открыто{% endif %}</span></td><td>{% icon 'next' 16 %}</td></tr>
 {% empty %}<tr><td colspan="5">Обращений не найдено.</td></tr>{% endfor %}</tbody></table></div>
 {% endif %}{% include 'pager.html' %}{% endif %}
 {% endblock %}

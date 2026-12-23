@@ -23,13 +23,13 @@ ERRORS = {
     "disabled": "AI-режим приостановлен.",
     "rate": "Достигнут лимит запросов за 24 часа.",
     "large": "Для AI разделите таблицу на небольшие части до 1 500 строк и 12 листов.",
-    "no_rows": "DeepSeek не распознал товарные строки.",
+    "no_rows": "AI агент не распознал товарные строки.",
     "incomplete": "Слишком много данных на странице для одного ответа.",
-    "network": "Нет ответа от DeepSeek.",
+    "network": "Нет ответа от AI-агента.",
     "timeout": "Слишком долгий разбор. Разделите документ на части.",
     "balance": "Для AI нужен положительный баланс токенов.",
     "http_402": "Баланс провайдера AI исчерпан.",
-    "http_429": "DeepSeek перегружен. Повторите попытку позже.",
+    "http_429": "AI агент перегружен. Повторите попытку позже.",
 }
 
 
@@ -76,7 +76,7 @@ def process(run, original):
         audit("ai.ready", run.user, "Документ распознан, предложены совпадения. Ожидается проверка.", run)
     except deepseek.AIError as exc:
         code = str(exc)
-        note = ERRORS.get(code, "Ответ DeepSeek не прошёл проверку.")
+        note = ERRORS.get(code, "Ответ AI-агента не прошёл проверку.")
         audit("ai.document.error", run.user, f"Разбор документа · {code}", run, "warning")
         if clean:
             # Partial links cannot affect selection. Keep the already extracted, validated cells.

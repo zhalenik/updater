@@ -119,7 +119,7 @@
     if(!normalized())return '';
     const insufficient=d.charge>d.available;
     const message=d.ai==='local'?E(d.notes[0]):'Токенов за выбранные позиции — '+fmt(d.charge)+' из '+fmt(d.available)+' доступных.';
-    return '<div class="ai-summary"><div class="grow"><b>Разбор DeepSeek</b><small>'+message+'</small></div><div class="actions">'+
+    return '<div class="ai-summary"><div class="grow"><b>AI агент</b><small>'+message+'</small></div><div class="actions">'+
       action('clean',icon('sheet',16)+'Таблица AI','tiny')+'<a class="btn tiny" href="/app/runs/'+d.id+'/clean/">'+icon('download',16)+'TXT</a>'+
       (!d.pdf?action('regular','Перейти к Excel','plain'):'')+'</div></div>'+
       (insufficient?'<div class="notice warn mapping-note">'+icon('alert')+'<span>Выберите меньше товаров или пополните баланс. Не хватает токенов — '+fmt(d.charge-d.available)+'.</span><a class="btn" target="_blank" rel="noopener" href="/app/billing/#tokens">Пополнить</a>'+action('reload','Проверить баланс','plain')+'</div>':'');

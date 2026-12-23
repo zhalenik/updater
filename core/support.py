@@ -54,7 +54,12 @@ def inbox(request):
                 raise UserError("Проверьте номер запуска.") from exc
             run = get_object_or_404(Run, user=request.user, pk=key)
         with transaction.atomic():
-            use_ai = data.get("channel") == "assistant" and deepseek.enabled("support")
+            # Keep the older explicit "human" choice for forms opened before the release.
+            use_ai = (
+                data.get("channel") == "assistant"
+                or data.get("notice") == "support-v2"
+                and data.get("channel") != "human"
+            ) and deepseek.enabled("support")
             ticket = Ticket.objects.create(
                 user=request.user,
                 subject=subject,
@@ -110,9 +115,8 @@ def thread(request, ticket, staff=False):
                     t.unread_user = True
                     t.save()
                     audit("support.take", request.user, f"Обращение {str(t.pk)[:8]}.", t.run)
-                elif t.bot:
-                    assistant.route_to_team(t, "Клиент нажал «Позвать сотрудника»")
-                    messages.success(request, "Позвали сотрудника. Переписка сохранена.")
+                else:
+                    raise UserError("Напишите сообщение в этом обращении.")
             else:
                 add_message(t, request.user, text(request.POST.get("body", ""), 4000, True), staff)
         return redirect("staff_ticket" if staff else "ticket", ticket=t.pk)

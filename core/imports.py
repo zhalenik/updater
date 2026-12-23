@@ -119,7 +119,7 @@ def upload(request):
         from .deepseek import enabled
 
         if request.POST.get("ai_consent") != "1":
-            raise UserError("Для AI-разбора подтвердите передачу данных в DeepSeek.")
+            raise UserError("Для AI-разбора подтвердите передачу данных внешнему AI-агенту.")
         if not enabled("documents"):
             raise UserError("AI-режим временно недоступен. Загрузите Excel без AI.")
         if user.account.available_tokens < 1:
@@ -164,7 +164,7 @@ def upload(request):
             audit(
                 "ai.consent",
                 user,
-                "Подтверждена отправка данных документа и признаков товаров в DeepSeek для сверки.",
+                "Подтверждена отправка данных документа и признаков товаров внешнему AI-агенту для сверки.",
                 run,
             )
         keep = request.POST.get("keep_days")

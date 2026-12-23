@@ -18,11 +18,12 @@
         const item=document.createElement('article'),from=document.createElement('span'),text=document.createElement('div');
         item.dataset.message=m.id;
         item.className=m.assistant?'bot-answer':m.staff===staff?'outgoing':'';
-        from.textContent=(m.assistant?'AI-помощник':m.staff===staff?'Вы':m.staff?'Поддержка':'Пользователь')+' · '+m.time;
+        from.textContent=(m.assistant?'Бот':m.staff===staff?'Вы':m.staff?'Сотрудник':'Пользователь')+' · '+m.time;
         text.textContent=m.body;item.append(from,text);feed.append(item);
       }
       $('#bot-busy').hidden=!data.pending;
-      $('#handoff').hidden=!data.bot;
+      if(staff)$('#handoff').hidden=!data.bot;
+      $('#support-person').hidden=data.bot&&!staff;
       if(!data.bot){
         $('#route-name').textContent=data.route==='escalated'?'Обращение передано сотруднику':'Сотрудник поддержки';
         if(!staff)$('#route-note').textContent='Ответ появится здесь.';
