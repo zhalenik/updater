@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-head"><div><h1>Поддержка</h1><p>Здесь появятся ответы на ваши вопросы.</p></div><button data-dialog="help" class="btn primary">{% icon 'plus' 18 %}Новое обращение</button></div>
 {% if page %}<section class="panel ticket-list">{% for t in page %}
-<a href="/app/support/{{t.id}}/"><i class="tile">{% icon 'chat' 21 %}</i><span class="grow"><b>{{t.subject}}</b><small>{{t.updated|date:"d.m.Y · H:i"}} · № {{t.id|stringformat:"s"|slice:":8"}}</small></span><span class="pill {% if t.unread_user %}green{% endif %}">{% if t.unread_user %}Новый ответ{% elif t.closed %}Закрыто{% elif t.unread_team %}Ожидает ответа{% else %}Открыто{% endif %}</span>{% icon 'next' 17 %}</a>
+<a href="/app/support/{{t.id}}/"><i class="tile">{% icon 'chat' 21 %}</i><span class="grow"><b>{{t.subject}}</b><small>{{t.updated|date:"d.m.Y · H:i"}} · № {{t.id|stringformat:"s"|slice:":8"}}</small></span><span class="pill {% if t.unread_user %}green{% endif %}">{% if t.unread_user %}Новый ответ{% elif t.closed %}Закрыто{% elif t.waiting_bot %}AI отвечает{% elif t.bot %}Ответ AI{% elif t.route == "escalated" or t.unread_team %}У сотрудника{% else %}Открыто{% endif %}</span>{% icon 'next' 17 %}</a>
 {% endfor %}</section>{% include 'pager.html' %}{% else %}
 <div class="empty panel"><div class="tile">{% icon 'support' 26 %}</div><h2>Пока нет обращений</h2><p>Подскажем, как настроить подключение или разобраться с ошибкой в прайсе.</p><button class="btn" data-dialog="help">Задать вопрос</button></div>{% endif %}
 {% endblock %}

@@ -22,6 +22,12 @@ def shared(request):
         if not account:
             return result
         request.user.account = account
+        if settings.AI_ENABLED:
+            from .deepseek import config
+
+            ai = config()
+            result["support_ai"] = bool(ai.support and ai.day_cents and ai.month_cents)
+            result["document_ai"] = bool(ai.documents and ai.day_cents and ai.month_cents)
         all_branches = list(
             Connection.objects.filter(user=request.user, state="active")
             .defer("credential")

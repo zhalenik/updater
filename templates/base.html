@@ -76,7 +76,11 @@
     {% if run %}<input type="hidden" name="run" value="{{run.pk}}"><div class="subtle">Приложим номер запуска {{run.pk|stringformat:"s"|slice:":8"}}.</div>{% endif %}
     <label>Чем помочь?<textarea name="body" placeholder="Опишите, что произошло…" rows="5" required maxlength="4000"></textarea></label>
     <small>Не отправляйте пароли, коды и ключи доступа.</small>
-    <button class="btn primary">Отправить {% icon 'send' 17 %}</button>
+    {% if support_ai %}
+    <small>«Спросить AI» передаст текст обращения в DeepSeek. Ответ может содержать ошибки. В любой момент можно позвать сотрудника. Токены за чат не списываются.</small>
+    <div class="support-actions"><button class="btn primary" name="channel" value="assistant">{% icon "bolt" 17 %}Спросить AI</button>
+    <button class="btn" name="channel" value="human">Написать человеку</button></div>
+    {% else %}<button class="btn primary">Отправить {% icon 'send' 17 %}</button>{% endif %}
     <a href="/app/support/" class="center">Мои обращения {% if unread %}({{unread}}){% endif %}</a>
   </form>
   {% else %}

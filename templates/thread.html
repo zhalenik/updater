@@ -1,12 +1,24 @@
-{% extends "base.html" %}{% load ui %}
+{% extends "base.html" %}{% load ui static %}
 {% block title %}Обращение{% endblock %}
+{% block head %}<script defer src="{% static 'support.js' %}"></script>{% endblock %}
 {% block content %}
 <div class="thread">
 <a class="link muted" href="{% if operator %}/system/tickets/{% else %}/app/support/{% endif %}">{% icon 'back' 16 %} Все обращения</a>
 <div class="page-head"><div><h1>{{ticket.subject}}</h1><p>№ {{ticket.pk|stringformat:"s"|slice:":8"}} · {% if operator %}{{ticket.user.username}} · {% endif %}{{ticket.created|date:"j E Y, H:i"}} {% if ticket.run %}· Запуск {{ticket.run.pk|stringformat:"s"|slice:":8"}}{% endif %}</p></div>
 {% if operator %}<form method="post">{% csrf_token %}{% if ticket.closed %}<button class="btn" name="action" value="open">Открыть заново</button>{% else %}<button class="btn" name="action" value="close">{% icon "check" 17 %}Закрыть</button>{% endif %}</form>{% endif %}</div>
-<section class="panel conversation">
-{% for m in ticket.messages.all %}<article {% if m.staff == operator %}class="outgoing"{% endif %}><span>{% if m.staff == operator %}Вы{% elif m.staff %}Поддержка{% else %}Пользователь{% endif %} · {{m.created|date:"d.m, H:i"}}</span><div>{{m.body|linebreaksbr}}</div></article>{% endfor %}
-{% if ticket.closed %}<div class="notice">{% icon 'checkcircle' %}Обращение закрыто.</div>{% else %}<form method="post" class="stack" data-once>{% csrf_token %}<label>Ответ<textarea name="body" placeholder="Напишите сообщение…" maxlength="4000" required rows="4"></textarea></label><button class="btn primary">Отправить {% icon 'send' 17 %}</button></form>{% endif %}
+{% if not ticket.closed %}
+<div class="support-person" id="support-person">
+ <div><b id="route-name">{% if ticket.bot %}AI-помощник · DeepSeek{% elif ticket.route == "escalated" %}Обращение передано сотруднику{% else %}Сотрудник поддержки{% endif %}</b>
+ <small id="route-note">{% if ticket.bot %}{% if operator %}При вашем ответе AI отключится.{% else %}Отправляется только текст этого диалога. Ответы могут содержать ошибки.{% endif %}{% elif operator %}{{ticket.bot_reason}}{% else %}Ответ появится здесь.{% endif %}</small></div>
+ <form method="post" id="handoff" {% if not ticket.bot %}hidden{% endif %}>{% csrf_token %}<button class="btn" name="action" value="handoff">{% icon "support" 17 %}{% if operator %}Взять в работу{% else %}Позвать сотрудника{% endif %}</button></form>
+</div>
+{% endif %}
+<section class="panel conversation" id="conversation" data-operator="{{operator|yesno:'1,0'}}" data-closed="{{ticket.closed|yesno:'1,0'}}">
+  <div id="chat-feed" aria-live="polite">
+    {% for m in ticket.messages.all %}<article data-message="{{m.pk|stringformat:'d'}}" class="{% if m.assistant %}bot-answer{% elif m.staff == operator %}outgoing{% endif %}"><span>{% if m.assistant %}AI-помощник{% elif m.staff == operator %}Вы{% elif m.staff %}Поддержка{% else %}Пользователь{% endif %} · {{m.created|date:"d.m, H:i"}}</span><div>{{m.body}}</div></article>{% endfor %}
+  </div>
+  <div id="bot-busy" class="minor" {% if not ticket.waiting_bot %}hidden{% endif %}><i class="spinner"></i>AI-помощник готовит ответ…</div>
+  <div class="notice" id="chat-closed" {% if not ticket.closed %}hidden{% endif %}>{% icon 'checkcircle' %}Обращение закрыто.</div>
+  {% if not ticket.closed %}<form method="post" id="chat-message" class="stack" data-once>{% csrf_token %}<label>Ответ<textarea name="body" placeholder="Напишите сообщение…" maxlength="4000" required rows="3"></textarea></label><div class="row"><small>Не отправляйте пароли, коды и ключи.</small><button class="btn primary">Отправить {% icon 'send' 17 %}</button></div></form>{% endif %}
 </section></div>
 {% endblock %}

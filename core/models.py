@@ -258,10 +258,23 @@ class Ticket(models.Model):
     closed = models.BooleanField(default=False)
     unread_user = models.BooleanField(default=False)
     unread_team = models.BooleanField(default=True)
+    route = models.CharField(max_length=16, default="team", db_index=True)
+    bot_started = models.DateTimeField(null=True)
+    bot_reason = models.CharField(max_length=100, blank=True)
+    ai_consent = models.DateTimeField(null=True)
+
     run = models.ForeignKey(Run, on_delete=models.SET_NULL, null=True)
 
     class Meta:
         ordering = ["-updated"]
+
+    @property
+    def waiting_bot(self):
+        return not self.closed and self.route in {"pending", "responding"}
+
+    @property
+    def bot(self):
+        return self.waiting_bot or (not self.closed and self.route == "answered")
 
 
 class Message(models.Model):
@@ -269,6 +282,7 @@ class Message(models.Model):
     author = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
     body = models.TextField()
     staff = models.BooleanField(default=False)
+    assistant = models.BooleanField(default=False)
     created = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -325,3 +339,24 @@ class PrintCatalog(models.Model):
     snapshot = models.BinaryField(default=bytes)
     updated = models.DateTimeField(default=timezone.now)
     expires = models.DateTimeField(default=draft_expiry, db_index=True)
+
+
+class AIConfig(models.Model):
+    support = models.BooleanField(default=True)
+    documents = models.BooleanField(default=False)
+    day_cents = models.PositiveIntegerField(default=8)
+    month_cents = models.PositiveIntegerField(default=50)
+    changed = models.DateTimeField(auto_now=True)
+
+
+class AIRequest(models.Model):
+    created = models.DateTimeField(default=timezone.now, db_index=True)
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name="ai_requests")
+    run = models.ForeignKey(Run, on_delete=models.SET_NULL, null=True)
+    kind = models.CharField(max_length=12, db_index=True)
+    state = models.CharField(max_length=12, default="reserved")
+    input_tokens = models.PositiveIntegerField(default=0)
+    output_tokens = models.PositiveIntegerField(default=0)
+    # Upper estimate at peak prices, in millionths of a US dollar.
+    units = models.PositiveIntegerField()
+    duration_ms = models.PositiveIntegerField(default=0)

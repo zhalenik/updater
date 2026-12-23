@@ -5,10 +5,12 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.mail import EmailMessage
 from django.db import transaction
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
+from . import assistant, deepseek
 from .identity import masked
 from .models import Mail, Message, Run, Ticket
 from .security import UserError, audit, take, text
@@ -20,7 +22,11 @@ def add_message(ticket, user, body, staff):
     ticket.unread_user = staff
     ticket.unread_team = not staff
     ticket.save()
-    if not staff:
+    if staff:
+        ticket.route = "team"
+        ticket.bot_started = None
+        ticket.save(update_fields=["route", "bot_started"])
+    elif not assistant.queue(ticket, msg):
         Mail.objects.create(message=msg)
     audit(
         "support.reply" if staff else "support.message",
@@ -48,9 +54,17 @@ def inbox(request):
                 raise UserError("Проверьте номер запуска.") from exc
             run = get_object_or_404(Run, user=request.user, pk=key)
         with transaction.atomic():
-            ticket = Ticket.objects.create(user=request.user, subject=subject, run=run)
+            use_ai = data.get("channel") == "assistant" and deepseek.enabled("support")
+            ticket = Ticket.objects.create(
+                user=request.user,
+                subject=subject,
+                run=run,
+                route="pending" if use_ai else "team",
+                ai_consent=timezone.now() if use_ai else None,
+            )
             add_message(ticket, request.user, body, False)
-        messages.success(request, "Обращение отправлено. Ответ появится здесь.")
+        if not ticket.bot:
+            messages.success(request, "Обращение передано сотруднику. Ответ появится здесь.")
         return redirect("ticket", ticket=ticket.pk)
     from django.core.paginator import Paginator
 
@@ -74,6 +88,8 @@ def thread(request, ticket, staff=False):
             t = get_object_or_404(qs.select_for_update(), pk=ticket)
             if staff and request.POST.get("action") in ("close", "open"):
                 t.closed = request.POST["action"] == "close"
+                t.route = "team"
+                t.bot_started = None
                 t.updated = timezone.now()
                 t.unread_user = True
                 t.unread_team = False
@@ -85,11 +101,50 @@ def thread(request, ticket, staff=False):
                 )
             elif t.closed:
                 raise UserError("Обращение закрыто. Создайте новое.")
+            elif request.POST.get("action") == "handoff":
+                if staff:
+                    t.route = "team"
+                    t.bot_started = None
+                    t.updated = timezone.now()
+                    t.unread_team = False
+                    t.unread_user = True
+                    t.save()
+                    audit("support.take", request.user, f"Обращение {str(t.pk)[:8]}.", t.run)
+                elif t.bot:
+                    assistant.route_to_team(t, "Клиент нажал «Позвать сотрудника»")
+                    messages.success(request, "Позвали сотрудника. Переписка сохранена.")
             else:
                 add_message(t, request.user, text(request.POST.get("body", ""), 4000, True), staff)
         return redirect("staff_ticket" if staff else "ticket", ticket=t.pk)
     t = get_object_or_404(qs, pk=ticket)
     key = "unread_team" if staff else "unread_user"
+    if request.GET.get("refresh") == "1":
+        try:
+            since = int(request.GET.get("since", "0"))
+        except (ValueError, TypeError):
+            since = 0
+        since = max(0, min(since, 2**63 - 1))
+        recent = list(t.messages.filter(pk__gt=since).order_by("id")[:60])
+        if recent and getattr(t, key) and recent[-1].pk == t.messages.last().pk:
+            Ticket.objects.filter(pk=t.pk, updated=t.updated).update(**{key: False})
+        return JsonResponse(
+            {
+                "closed": t.closed,
+                "route": t.route,
+                "bot": t.bot,
+                "pending": t.waiting_bot,
+                "messages": [
+                    {
+                        "id": m.pk,
+                        "body": m.body,
+                        "staff": m.staff,
+                        "assistant": m.assistant,
+                        "time": timezone.localtime(m.created).strftime("%d.%m, %H:%M"),
+                    }
+                    for m in recent
+                ],
+            }
+        )
     if getattr(t, key):
         Ticket.objects.filter(pk=t.pk, updated=t.updated).update(**{key: False})
     return render(
@@ -111,9 +166,10 @@ def deliver():
     try:
         if not settings.ADMIN_EMAIL or not settings.EMAIL_HOST or not settings.DEFAULT_FROM_EMAIL:
             raise RuntimeError("Mail not configured")
-        subject = f"Updater · новое сообщение № {str(t.pk)[:8]}"
+        topic = "нужен сотрудник" if t.route == "escalated" else "новое сообщение"
+        subject = f"Updater · {topic} № {str(t.pk)[:8]}"
         body = (
-            f"От пользователя {masked(t.user.username)}\n\n{t.subject}\n\n{msg.message.body}\n\n"
+            f"От пользователя {masked(t.user.username)}\n\n{deepseek.scrub(t.subject)}\n\n{deepseek.scrub(msg.message.body)}\n\n"
             f"Открыть обращение и ответить\nhttps://{settings.PUBLIC_HOST}/system/tickets/{t.pk}/"
         )
         if EmailMessage(subject, body, to=[settings.ADMIN_EMAIL]).send() != 1:

@@ -1,7 +1,7 @@
 import logging
 import signal
 import time
-from threading import Event
+from threading import Event, Thread
 
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections
@@ -27,6 +27,10 @@ class Command(BaseCommand):
         stop = Event()
         if not opts["once"]:
             signal.signal(signal.SIGTERM, lambda *_: stop.set())
+            if not mail:
+                from core.assistant import loop
+
+                Thread(target=loop, args=(stop,), daemon=True, name="support-queue").start()
         while not stop.is_set():
             close_old_connections()
             try:
@@ -50,6 +54,10 @@ class Command(BaseCommand):
                         from core.printcatalog import work
 
                         worked = work()
+                        if not worked and opts["once"]:
+                            from core.assistant import work as chat_work
+
+                            worked = chat_work()
             except Exception as exc:
                 logger.error("Worker loop: %s", type(exc).__name__)
                 if opts["once"]:

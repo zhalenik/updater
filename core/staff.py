@@ -14,7 +14,7 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
 
-from . import market
+from . import deepseek, market
 from .models import Account, Configuration, Connection, Event, Heartbeat, Mail, Payment, Run, Ticket
 from .security import UserError, audit, positive, seal
 from .views import paginate, period
@@ -194,6 +194,10 @@ def system(request, section="overview"):
             tickets = tickets.filter(Q(subject__icontains=val) | Q(user__username__icontains=val))
         if status in ("open", "closed"):
             tickets = tickets.filter(closed=status == "closed")
+        if status == "human":
+            tickets = tickets.filter(closed=False, route__in=["team", "escalated"])
+        if status == "assistant":
+            tickets = tickets.filter(closed=False, route__in=["pending", "responding", "answered"])
         if account:
             tickets = tickets.filter(user_id=account)
         ctx.update(paginate(request, tickets))
@@ -201,8 +205,14 @@ def system(request, section="overview"):
         from .archive import HARD_LIMIT
         from .models import Original
 
+        totals = deepseek.usage()
         ctx.update(
             services(),
+            ai_config=deepseek.config(),
+            ai_ready=settings.AI_ENABLED,
+            ai_stats=totals,
+            ai_day=f"{totals['day'] / 1000000:.5f}",
+            ai_month=f"{totals['month'] / 1000000:.5f}",
             file_max=HARD_LIMIT,
             original_count=Original.objects.count(),
             archive_size=Original.objects.aggregate(s=Sum("run__size"))["s"] or 0,
@@ -217,6 +227,22 @@ def system(request, section="overview"):
 def configure(request):
     require_owner(request)
     p = request.POST
+    if p.get("action") == "ai":
+        conf = deepseek.config()
+        for name, max_value in (("day_cents", 10000), ("month_cents", 100000)):
+            value = p.get(name, "")
+            if not re.fullmatch(r"[0-9]{1,6}", value) or not 0 <= int(value) <= max_value:
+                raise UserError("Укажите допустимый лимит в центах США.")
+            setattr(conf, name, int(value))
+        if conf.day_cents > conf.month_cents:
+            raise UserError("Дневной лимит не может превышать месячный.")
+        conf.support = p.get("support") == "1"
+        conf.save()
+        audit(
+            "configuration.ai", request.user, f"AI · лимиты {conf.day_cents} и {conf.month_cents} центов."
+        )
+        messages.success(request, "Настройки AI сохранены.")
+        return redirect("system", section="settings")
     if p.get("action") == "files":
         from .archive import apply_policy
 
