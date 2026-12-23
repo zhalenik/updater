@@ -90,6 +90,25 @@ class Book:
         self.cells = 0
         self.rows = 0
         self.size = 0
+        self.extra_size = 0
+
+    def display(self, tab, row, col, val, bucket="display"):
+        value = cleaned(val)[:MAX_TEXT]
+        self.extra_size += len(value.encode()) + 20
+        if self.extra_size <= 2 * 1024 * 1024 and value:
+            tab.setdefault(bucket, {}).setdefault(str(row), {})[str(col)] = value
+
+    def date(self, tab, row, col, value, epoch):
+        try:
+            d = xlrd.xldate_as_datetime(float(value), epoch)
+            self.display(
+                tab,
+                row,
+                col,
+                d.strftime("%d.%m.%Y %H:%M:%S" if d.hour or d.minute or d.second else "%d.%m.%Y"),
+            )
+        except (ValueError, TypeError, OverflowError):
+            self.display(tab, row, col, value)
 
     def add(self, name):
         if len(self.sheets) >= MAX_SHEETS:
@@ -295,7 +314,11 @@ def xlsx(raw, book):
                 raise InvalidWorkbook(CORRUPT)
             links[el.get("Id")] = part
         seen = set()
-        for sheet in xml_parts(z, "xl/workbook.xml", ("sheet",)):
+        epoch = 0
+        for sheet in xml_parts(z, "xl/workbook.xml", ("workbookPr", "sheet")):
+            if tag(sheet) == "workbookPr":
+                epoch = int(sheet.get("date1904", "0").lower() in ("1", "true"))
+                continue
             if sheet.get("state", "visible") != "visible":
                 book.notes.add("Скрытые листы пропущены.")
                 continue
@@ -331,7 +354,14 @@ def xlsx(raw, book):
                     val = cell_value(cell, strings, styles.get(int(cell.get("s", 0)), ""), book)
                     if val:
                         for elpart in cell:
+                            if tag(elpart) == "v" and elpart.text:
+                                if val == ERROR_MARK + "Формат даты":
+                                    book.date(tab, row, col, elpart.text, epoch)
+                                if cell.get("t") == "e":
+                                    book.display(tab, row, col, elpart.text)
                             if tag(elpart) == "f":
+                                if elpart.text:
+                                    book.display(tab, row, col, "=" + elpart.text, "formulas")
                                 relation = classify(tab, elpart.text, row, col)
                                 if elpart.get("t") == "shared" and row <= 5000:
                                     token = (elpart.get("si", "")[:12], col)
@@ -423,8 +453,10 @@ def xls(raw, book):
                         fmt = wb.format_map.get(wb.xf_list[cell.xf_index].format_key)
                         val = numeric(str(val), fmt.format_str if fmt else "")
                     elif kind == xlrd.XL_CELL_DATE:
+                        book.date(tab, i + 1, j, val, wb.datemode)
                         val = ERROR_MARK + "Формат даты"
                     elif kind == xlrd.XL_CELL_ERROR:
+                        book.display(tab, i + 1, j, xlrd.error_text_from_code.get(val, "#ERROR"))
                         val = ERROR_MARK + "Ошибка Excel"
                     elif kind == xlrd.XL_CELL_BOOLEAN:
                         val = "Да" if val else "Нет"

@@ -19,6 +19,19 @@
   </div>
   <div id="actionbar" hidden></div>
 </div>
+<dialog id="source-file" aria-label="Исходный файл">
+  <div class="dialog-top"><h2>Исходный файл</h2><button class="plain" data-close aria-label="Закрыть">{% icon "close" 20 %}</button></div>
+  <div class="source-filters">
+    <select aria-label="Лист" id="src-sheet"></select>
+    <label class="search">{% icon "search" 16 %}<input type="search" maxlength="100" placeholder="Поиск по листу" aria-label="Поиск по листу" id="src-search"></label>
+    <form id="src-go"><input id="src-line" inputmode="numeric" min="1" max="1048576" type="number" placeholder="№ строки" aria-label="Номер строки"><button class="btn tiny">Перейти</button></form>
+    <select id="src-zoom" aria-label="Масштаб"><option value="0.8">80%</option><option value="1" selected>100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select>
+  </div>
+  <div class="source-current"><b id="src-address">Ячейка</b><span id="src-value">Выберите ячейку, чтобы увидеть полное значение.</span></div>
+  <div id="src-grid" tabindex="0" role="region" aria-label="Таблица из файла"></div>
+  <div id="src-footer"><small id="src-count"></small><div class="actions"><button type="button" class="btn tiny" id="src-prev" aria-label="Предыдущая страница">{% icon "back" 16 %}</button><span id="src-page"></span><button type="button" class="btn tiny" id="src-next" aria-label="Следующая страница">{% icon "right" 16 %}</button></div></div>
+  <div class="source-link"><small id="src-hint">Значения до правок. Пустые строки пропущены, номера строк сохранены. Формулы не запускаются.</small><select id="src-field" aria-label="Поле для столбца"></select><button class="btn" type="button" id="src-assign">Назначить</button><button type="button" class="btn primary" data-close id="src-exit">Готово</button></div>
+</dialog>
 <dialog id="mapping" class="large-dialog" aria-label="Сопоставление столбцов"></dialog>
 <dialog id="row-dialog" class="edit-dialog" aria-label="Проверка товара"></dialog>
 <dialog id="pricing" aria-label="Правило цены продажи"></dialog>

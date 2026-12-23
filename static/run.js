@@ -108,7 +108,7 @@
       (recent?'<section class="section"><h2>Последние действия</h2><div class="panel recent-lines">'+recent+'</div></section>':'');
   }
   function review(){
-    head.innerHTML=mapBtn()+action('pricing',icon('price')+'Цена продажи')+action('cancel','Отменить','ghost danger');
+    head.innerHTML=action('source',icon('sheet')+'Исходник')+mapBtn()+action('pricing',icon('price')+'Цена продажи')+action('cancel','Отменить','ghost danger');
     const count=k=>d.stats[k]?.count||0;
     const warn=count('check')+count('error');
     const creates=d.stats.new?.selected||0;
@@ -203,6 +203,138 @@
   function option(value,label,selected){
     return '<option value="'+E(value)+'" '+(String(value)===String(selected)?'selected':'')+'>'+E(label)+'</option>';
   }
+  function original(index, parent=null, at=null){
+    const dlg=$('#source-file'),grid=$('#src-grid'),sheet=$('#src-sheet'),field=$('#src-field'),search=$('#src-search');
+    const address=$('#src-address'),value=$('#src-value'),assign=$('#src-assign'),previous=$('#src-prev'),next=$('#src-next');
+    const count=$('#src-count'),hint=$('#src-hint'),zoom=$('#src-zoom');
+    let ticket=0,timer,page=1,selected=null,data;
+    function selectedSheet(){return parent&&$('.sheet-setup[data-sheet="'+index+'"]',parent);}
+    function columns(){
+      const div=selectedSheet();
+      if(!div)return d.selection[String(index)]?.mapping||{};
+      return Object.fromEntries($$('[data-field]',div).filter(x=>x.value!=='').map(x=>[x.dataset.field,x.value]));
+    }
+    function titles(){
+      const map=columns();
+      $$('thead [data-col]',grid).forEach(btn=>{
+        const entry=Object.entries(map).find(([,v])=>v===btn.dataset.col);
+        $('small',btn).textContent=entry?fields[entry[0]]:'';
+        btn.classList.toggle('has-field',!!entry);
+      });
+    }
+    function select(btn){
+      const col=btn.dataset.col;
+      const ci=Number(col), r=btn.dataset.r;
+      selected=ci;
+      $$('.picked-source',grid).forEach(x=>x.classList.remove('picked-source'));
+      btn.classList.add('picked-source');
+      const letter=data.columns[ci],f=Object.keys(columns()).find(k=>columns()[k]===col);
+      address.textContent=letter+(r||'');
+      value.textContent=r?[btn.textContent,data.formulas[r]?.[col]].filter(Boolean).join('   ·   '):f?fields[f]:'Столбец '+letter;
+      if(parent){
+        const valid=$('[data-field]',selectedSheet())?.querySelector('option[value="'+col+'"]');
+        assign.disabled=!valid;
+        assign.textContent='Назначить '+letter;
+        field.value=f||'';
+      }
+    }
+    function draw(target){
+      selected=null;assign.disabled=true;assign.textContent='Назначить';
+      address.textContent='Ячейка';value.textContent='Выберите ячейку, чтобы увидеть полное значение.';
+      const taken=new Set(),merged=new Map();
+      for(const [a,b,c,e] of data.merges){
+        const start=data.rows.findIndex(([n])=>n===a);
+        if(start<0||taken.has(a+','+b))continue;
+        const rows=data.rows.slice(start).filter(([n])=>n<=c);
+        if(!rows.length)continue;
+        let overlap=false;
+        for(const [n] of rows)for(let k=b;k<=e;k++)if(taken.has(n+','+k))overlap=true;
+        if(overlap)continue;
+        merged.set(a+','+b,' colspan="'+(e-b+1)+'" rowspan="'+rows.length+'"');
+        for(const [n] of rows)for(let k=b;k<=e;k++)taken.add(n+','+k);
+      }
+      const heads=data.columns.map((name,i)=>'<th scope="col"><button data-col="'+i+'"><b>'+E(name)+'</b><small></small></button></th>').join('');
+      const body=data.rows.map(([n,values])=>'<tr data-number="'+n+'" '+(n===target?'class="src-focus"':'')+'><th scope="row">'+n+'</th>'+
+        data.columns.map((name,k)=>{
+          const id=n+','+k,span=merged.get(id);
+          if(taken.has(id)&&!span)return '';
+          const txt=values[k]||'';
+          return '<td'+(span||'')+' class="'+(data.formulas[n]?.[k]?'computed ':'')+(/^[\d.,\s₽]+$/.test(txt)?'numeric':'')+'"><button data-col="'+k+'" data-r="'+n+'" tabindex="-1" aria-label="'+name+n+'">'+E(txt)+'</button></td>';
+        }).join('')+'</tr>').join('');
+      grid.innerHTML=body?'<table><thead><tr><th>№</th>'+heads+'</tr></thead><tbody>'+body+'</tbody></table>':empty('Совпадений нет');
+      titles();
+      grid.scrollTop=grid.scrollLeft=0;
+      if(target){
+        const tr=$('tr[data-number="'+target+'"]',grid);
+        if(tr)tr.scrollIntoView({block:'center'});
+      }
+    }
+    async function read(newPage=1,target=null){
+      const my=++ticket;
+      grid.setAttribute('aria-busy','true');
+      assign.disabled=true;previous.disabled=true;next.disabled=true;
+      count.textContent='Открываем файл…';
+      try{
+        const qp=new URLSearchParams({sheet:index,page:newPage,q:search.value.trim()});
+        if(target)qp.set('at',target);
+        const result=await fetchJSON('source/?'+qp);
+        if(my!==ticket||!dlg.open)return;
+        data=result;
+        sheet.innerHTML=data.sheets.map((title,i)=>option(i,title,index)).join('');
+        for(const node of [$('#src-go'),search.closest('label'),$('.source-current',dlg),previous,next])node.hidden=!!data.pdf;
+        field.hidden=assign.hidden=!parent||!!data.pdf;
+        if(data.pdf){
+          grid.innerHTML='<img class="src-page-image" alt="Страница документа" src="'+url+'source/?sheet='+index+'&amp;image=1">';
+          hint.textContent='Страница исходного PDF. Выберите страницу и масштаб для проверки.';
+          count.textContent='Страниц — '+data.sheets.length;
+          $('#src-page').textContent='';
+          zoom.onchange();return;
+        }
+        page=data.page;
+        previous.disabled=page<=1;next.disabled=page>=data.pages;
+        count.textContent='Строк — '+fmt(data.found)+(data.found!==data.count?' из '+fmt(data.count):'')+' · Столбцов — '+data.columns.length;
+        $('#src-page').textContent=page+' / '+data.pages;
+        draw(target);
+        zoom.onchange();
+      }catch(e){if(my===ticket){grid.textContent=e.message;count.textContent='';}}
+      finally{if(my===ticket)grid.removeAttribute('aria-busy');}
+    }
+    grid.onclick=e=>{
+      const btn=e.target.closest('button[data-col]');
+      if(btn&&!grid.hasAttribute('aria-busy'))select(btn);
+    };
+    assign.onclick=()=>{
+      if(selected==null||!parent)return;
+      const div=selectedSheet(),name=field.value;
+      for(const el of $$('[data-field]',div)){
+        if(el.dataset.field===name)el.value=String(selected);
+        else if(el.value===String(selected))el.value='';
+        if(el.dataset.field===name)el.closest('label').classList.remove('unsure');
+      }
+      const check=$('.use-tab',div);
+      if(!check.checked){check.checked=true;check.onchange();}
+      titles();
+      hint.textContent=data.columns[selected]+' · '+(fields[name]||'не использовать')+'. Нажмите «Применить и сверить» в окне столбцов, чтобы сохранить.';
+    };
+    search.value=$('#src-line').value='';
+    sheet.innerHTML=d.options.sheets.map((s,i)=>option(i,s.name,index)).join('');
+    sheet.onchange=()=>{clearTimeout(timer);index=Number(sheet.value);search.value=$('#src-line').value='';read();};
+    previous.onclick=()=>read(page-1);next.onclick=()=>read(page+1);
+    search.oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>read(),340);};
+    $('#src-go').onsubmit=e=>{e.preventDefault();clearTimeout(timer);search.value='';read(1,Number($('#src-line').value)||1);};
+    zoom.value='1';
+    zoom.onchange=()=>{
+      const img=$('img',grid);
+      if(img)img.style.width=(100*Number(zoom.value))+'%';
+      grid.style.fontSize=13*Number(zoom.value)+'px';
+    };
+    field.innerHTML=option('','Не использовать','')+Object.entries(fields).filter(([k])=>stock||k!=='qty').map(([k,v])=>option(k,v,'')).join('');
+    hint.textContent=parent?'Нажмите на букву или ячейку и назначьте поле. Исходный файл останется без изменений.':'Значения до правок. Пустые строки пропущены, номера сохранены. Формулы не запускаются.';
+    $('#src-exit').textContent=parent?'К столбцам':'Готово';
+    field.hidden=assign.hidden=!parent;
+    dlg.onclose=()=>{clearTimeout(timer);ticket++;data=null;grid.replaceChildren();value.textContent=search.value='';};
+    dlg.showModal();read(1,at);
+  }
   function mapping(){
     const dlg=$('#mapping');
     const tabs=d.options.sheets.map((tab,i)=>{
@@ -217,7 +349,7 @@
           tab.columns.map(c=>option(c.value,c.letter+' · '+(c.label||c.sample[0]||'—')+(c.label&&c.sample[0]?' / '+c.sample[0]:''),pick)).join('')+'</select></label>';
       }).join('');
       return '<section class="sheet-setup" data-sheet="'+i+'"><div class="row"><label class="check">'+
-        '<input type="checkbox" class="use-tab" '+(selected?'checked':'')+'>'+E(tab.name)+' <small> · '+lineCount(tab.count)+'</small></label></div>'+
+        '<input type="checkbox" class="use-tab" '+(selected?'checked':'')+'>'+E(tab.name)+' <small> · '+lineCount(tab.count)+'</small></label>'+action('source',icon('sheet',16)+'Исходник','tiny','data-source-sheet="'+i+'"')+'</div>'+
         '<div class="sheet-options" '+(selected?'':'hidden')+'>'+(tab.price_note?'<div class="notice">'+icon('info')+'<span>'+E(tab.price_note)+'</span></div>':'')+'<div class="field-grid">'+selectors+
         '<label>Конец шапки, номер строки<input type="number" step="1" value="'+spec.header+'" min="0" max="'+Math.max(0,tab.last-1)+'" class="heading"></label></div>'+
         '<small>Считываем всё после этой строки. Если заголовков нет, укажите 0.</small>'+preview+'</div></section>';
@@ -225,6 +357,7 @@
     dlg.innerHTML=dialogTitle('Столбцы и листы')+'<p>Отметьте листы для сверки. Для поиска укажите хотя бы один признак товара. Выделенные поля требуют внимания.</p>'+
       '<form>'+tabs+'<div class="notice warn">'+icon('info')+'После пересчёта ручные правки и выбор строк будут сброшены.</div>'+errorBox+
       '<div class="actions dialog-bottom"><button type="button" class="btn" data-close>Отмена</button><button class="btn primary">Применить и сверить</button></div></form>';
+    $$('[data-source-sheet]',dlg).forEach(btn=>btn.onclick=()=>original(Number(btn.dataset.sourceSheet),dlg));
     $$('.use-tab',dlg).forEach(btn=>btn.onchange=()=>{
       const area=$('.sheet-options',btn.closest('section'));
       area.hidden=!btn.checked;
@@ -342,7 +475,7 @@
       '<input name="'+f+'" maxlength="'+(f==='title'?200:f==='sku'?80:100)+'" '+(f==='title'?'required':'')+' value="'+E(usable(r.new?.[f]??src[f]))+'"></label>').join('');
     const select=(k,label,options,selected)=>'<label>'+label+'<select name="'+k+'" required><option value="">Выберите</option>'+
       Object.entries(options).sort((a,b)=>a[1].localeCompare(b[1],'ru')).map(([id,title])=>option(id,title,selected)).join('')+'</select></label>';
-    dlg.innerHTML=dialogTitle('Строка '+r.row+' · '+E(r.sheet))+
+    dlg.innerHTML=dialogTitle('Строка '+r.row+' · '+E(r.sheet))+action('source',icon('sheet')+'Открыть в исходнике','tiny')+
       '<div class="source"><small>В файле</small><b>'+E(src.title||r.title)+'</b><small>'+rowcodes(src)+'</small>'+
       '<div class="field-chips">'+['qty','buy','retail'].filter(k=>src[k]).map(k=>'<span>'+fields[k]+' · '+E(src[k])+'</span>').join('')+'</div></div>'+
       (r.note?'<p>'+E(r.note)+'</p>':'')+
@@ -396,6 +529,7 @@
     lookup.oninput=()=>{pick(null);search();};
     lookup.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();search();}};
     if(selected)pick(r.before);
+    $('[data-action=source]',dlg).onclick=()=>original(Math.max(0,d.options.sheets.findIndex(s=>s.name===r.sheet)),null,r.row);
     const candidates=d.candidates.filter(g=>r.candidates.includes(g.id));
     if(candidates.length)suggestions(candidates);
     else if(!selected&&!fresh){
@@ -435,6 +569,7 @@
       case 'prev':page=Math.max(1,page-1);load();break;
       case 'next':page=Math.min(d.pages,page+1);load();break;
       case 'warehouse':warehouse();break;
+      case 'source':original(Number(Object.keys(d.selection)[0]||0));break;
       case 'mapping':mapping();break;
       case 'pricing':pricing();break;
       case 'approve':approval();break;
