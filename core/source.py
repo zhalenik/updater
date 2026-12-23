@@ -1,7 +1,9 @@
 """Read-only, paginated source. Read from the current draft or the owner's original."""
 
 import base64
-from bisect import bisect_left
+import re
+from datetime import datetime
+from decimal import Decimal
 
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
@@ -9,7 +11,7 @@ from django.views.decorators.http import require_GET
 
 from catalog.limits import InvalidWorkbook
 from catalog.matching import column_name
-from catalog.numbers import norm
+from catalog.numbers import norm, number
 
 from .archive import read
 from .imports import current, parse_upload
@@ -27,6 +29,22 @@ def integer(raw, minimum, maximum):
     ):
         raise UserError("Проверьте номер листа, страницы или строки.")
     return int(raw)
+
+
+def order_key(value):
+    text = norm(value)
+    negative = text.startswith("-")
+    numeric = number(text.removeprefix("-"), allow_zero=True)
+    if numeric is None:
+        numeric = number(text.removeprefix("-"), quantity=True, allow_zero=True)
+    if numeric is not None:
+        return 0, Decimal(numeric) * (-1 if negative else 1)
+    if re.fullmatch(r"\d{2}\.\d{2}\.\d{4}(?: \d{2}:\d{2}:\d{2})?", text):
+        try:
+            return 1, datetime.strptime(text, "%d.%m.%Y %H:%M:%S" if " " in text else "%d.%m.%Y")
+        except ValueError:
+            pass
+    return 2, tuple((0, int(part)) if part.isdecimal() else (1, part) for part in re.split(r"(\d+)", text))
 
 
 @require_GET
@@ -62,27 +80,46 @@ def source(request, job):
     width = max([sheet["width"]] + [m[3] + 1 for m in sheet.get("merges", [])])
     size = min(80, max(20, 7200 // width))
     q = norm(request.GET.get("q", "")[:100])
-    rows = sheet["rows"]
+    display = sheet.get("display", {})
+    rows = [(n, {**row, **display.get(str(n), {})}) for n, row in sheet["rows"]]
     if q:
         rows = [(n, cells) for n, cells in rows if any(q in norm(v) for v in cells.values())]
+    sort = request.GET.get("sort", "")
+    header = integer(request.GET.get("header", "0"), 0, 1048576)
+    if sort:
+        col = str(integer(sort, 0, width - 1))
+        direction = request.GET.get("direction", "asc")
+        if direction not in ("asc", "desc"):
+            raise UserError("Проверьте направление сортировки.")
+        body = [r for r in rows if r[0] > header and r[1].get(col)]
+        body.sort(key=lambda r: order_key(r[1][col]), reverse=direction == "desc")
+        rows = (
+            [r for r in rows if r[0] <= header]
+            + body
+            + [r for r in rows if r[0] > header and not r[1].get(col)]
+        )
+    if request.GET.get("sample") == "1":
+        rows = [r for r in rows if r[0] >= header][:8]
     pages = max(1, (len(rows) + size - 1) // size)
     page = min(integer(request.GET.get("page", "1"), 1, 20000), pages)
     if request.GET.get("at"):
         target = integer(request.GET.get("at"), 1, 1048576)
-        page = min(pages, bisect_left(rows, target, key=lambda pair: pair[0]) // size + 1)
+        location = next(
+            (k for k, (n, _) in enumerate(rows) if n == target or not sort and n >= target), len(rows)
+        )
+        page = min(pages, location // size + 1)
     part = rows[(page - 1) * size : page * size]
     merges = []
-    if part and not q:
+    if part and not q and not sort:
         top = part[0][0]
         bottom = part[-1][0]
         merges = [m for m in sheet.get("merges", []) if top <= m[0] <= bottom]
-    display = sheet.get("display", {})
     formulas = sheet.get("formulas", {})
     return JsonResponse(
         {
             "index": i,
             "sheets": [tab["name"] for tab in tabs],
-            "rows": [[n, {**row, **display.get(str(n), {})}] for n, row in part],
+            "rows": part,
             "formulas": {str(n): formulas[str(n)] for n, _ in part if str(n) in formulas},
             "columns": [column_name(str(col)) for col in range(width)],
             "merges": merges,

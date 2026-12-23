@@ -56,3 +56,23 @@ class SourcePreview(Flow):
         r.expires = timezone.now()
         r.save()
         self.assertEqual(self.source(r).status_code, 409)
+
+    def test_numeric_sort_keeps_headers_and_finds_original_rows(self):
+        rows = [[str(k), "", f"Группа {k}", str(k), k + 90] for k in range(1, 111)]
+        rows[0][3] = "1 234,50 ₽"
+        rows[1][3] = ""
+        rows[2][3] = "17,25"
+        r = self.review(raw=book(rows=rows))
+        data = self.source(r, sort="3", header="1", direction="desc").json()
+        self.assertEqual([x[0] for x in data["rows"][:3]], [1, 2, 111])
+        data = self.source(r, sort="3", header="1", direction="asc").json()
+        self.assertEqual(data["rows"][1][0], 5)
+        data = self.source(r, sort="3", header="1", at=2).json()
+        self.assertEqual(data["page"], 2)
+        self.assertEqual(data["rows"][-1][0], 3)
+        data = self.source(r, sample=1, sort="2", direction="desc", header=1).json()
+        self.assertEqual(len(data["rows"]), 8)
+        self.assertEqual(data["rows"][1][0], 111)
+        self.assertEqual(self.source(r, sort="-1").status_code, 400)
+        self.assertEqual(self.source(r).json()["rows"][1][0], 2)
+        self.assertEqual(r.lines.first().row, 2)
