@@ -198,7 +198,15 @@ def system(request, section="overview"):
             tickets = tickets.filter(user_id=account)
         ctx.update(paginate(request, tickets))
     if section == "settings":
-        ctx.update(services())
+        from .archive import HARD_LIMIT
+        from .models import Original
+
+        ctx.update(
+            services(),
+            file_max=HARD_LIMIT,
+            original_count=Original.objects.count(),
+            archive_size=Original.objects.aggregate(s=Sum("run__size"))["s"] or 0,
+        )
     return render(request, "system.html", ctx)
 
 
@@ -209,6 +217,17 @@ def system(request, section="overview"):
 def configure(request):
     require_owner(request)
     p = request.POST
+    if p.get("action") == "files":
+        from .archive import apply_policy
+
+        cfg = apply_policy(p.get("days", ""), p.get("megabytes", ""))
+        audit(
+            "configuration.files",
+            request.user,
+            f"Срок хранения — {cfg.days} дн. Лимит — {cfg.megabytes} МБ.",
+        )
+        messages.success(request, "Срок хранения и размер файла изменены. Перезапуск не требуется.")
+        return redirect("system", section="settings")
     if p.get("action") == "retry":
         n = Mail.objects.filter(state="failed").update(state="queued", attempts=0, due=timezone.now())
         audit("smtp.requeued", request.user, f"Писем в очереди — {n}.")

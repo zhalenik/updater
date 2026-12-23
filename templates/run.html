@@ -11,6 +11,11 @@
   </div>
   <div id="run-error" role="alert" hidden class="notice error"></div>
   <div id="run-main"><div class="empty panel"><div class="spinner"></div><h2>Открываем запуск</h2><noscript>Для просмотра включите JavaScript.</noscript></div></div>
+  <div id="archive-panel" class="panel archive-panel" hidden>
+    <div><b>Исходный файл</b><small>Доступен до <span id="archive-date"></span></small></div>
+    <div class="actions"><a class="btn tiny" href="{% url 'original' run.pk %}">{% icon "download" 16 %}Скачать оригинал</a>
+    <form method="post" action="{% url 'original' run.pk %}" data-confirm="Удалить зашифрованный оригинал из истории? Его нельзя будет скачать или посмотреть повторно. Протокол сохранится.">{% csrf_token %}<button class="plain danger" name="action" value="erase">Удалить файл</button></form></div>
+  </div>
   <div id="list" hidden>
     <div class="row table-top"><div id="tabs" class="tabs"></div><label class="search">{% icon "search" 17 %}<input type="search" id="query" placeholder="Товар, код, строка" aria-label="Поиск товара"></label></div>
     <div id="bulk"></div>

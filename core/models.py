@@ -288,3 +288,15 @@ class Heartbeat(models.Model):
 class ApiSlot(models.Model):
     name = models.CharField(max_length=24, primary_key=True)
     available = models.DateTimeField(default=timezone.now)
+
+
+class FilePolicy(models.Model):
+    days = models.PositiveSmallIntegerField(default=365)
+    megabytes = models.PositiveSmallIntegerField(default=12)
+    changed = models.DateTimeField(auto_now=True)
+
+
+class Original(models.Model):
+    run = models.OneToOneField(Run, on_delete=models.CASCADE, primary_key=True, related_name="original")
+    ciphertext = models.BinaryField()
+    expires = models.DateTimeField(db_index=True)

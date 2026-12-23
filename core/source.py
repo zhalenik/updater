@@ -1,4 +1,4 @@
-"""Read-only, paginated source. Only available while the encrypted draft exists."""
+"""Read-only, paginated source. Read from the current draft or the owner's original."""
 
 import base64
 from bisect import bisect_left
@@ -7,10 +7,12 @@ from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_GET
 
+from catalog.limits import InvalidWorkbook
 from catalog.matching import column_name
 from catalog.numbers import norm
 
-from .imports import current
+from .archive import read
+from .imports import current, parse_upload
 from .models import Draft
 from .security import UserError, api, take, unseal
 
@@ -31,13 +33,20 @@ def integer(raw, minimum, maximum):
 @api
 def source(request, job):
     run = current(request, job)
-    if run.state != "review" or run.expires <= timezone.now():
-        raise UserError("Оригинал доступен только при проверке черновика.", 409)
     take(f"sheet:{run.user_id}", 120, 60)
-    data = Draft.objects.filter(run=run).values_list("workbook", flat=True).first()
-    if not data:
-        raise UserError("Оригинал уже удалён.", 409)
-    book = unseal(data, f"book:{run.pk}")
+    if run.state == "review" and run.expires > timezone.now():
+        data = Draft.objects.filter(run=run).values_list("workbook", flat=True).first()
+        if not data:
+            raise UserError("Черновик уже закрыт.", 409)
+        book = unseal(data, f"book:{run.pk}")
+    elif run.finished:
+        take(f"archive-preview:{run.user_id}", 25, 60)
+        try:
+            book = parse_upload(read(run), run.filename.rsplit(".", 1)[-1].lower())
+        except InvalidWorkbook as exc:
+            raise UserError(str(exc)) from exc
+    else:
+        raise UserError("Просмотр доступен в черновике и после завершения операции.", 409)
     if book.get("pages"):
         i = integer(request.GET.get("sheet", "0"), 0, len(book["pages"]) - 1)
         if request.GET.get("image") == "1":

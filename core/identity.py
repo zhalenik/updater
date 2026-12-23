@@ -23,6 +23,9 @@ DOCUMENTS = ("terms", "consent", "policy")
 
 
 def documents():
+    from .archive import policy
+
+    days = policy().days
     result = {}
     for name in DOCUMENTS:
         content = (settings.BASE_DIR / "legal" / f"{name}.txt").read_text(encoding="utf-8").strip()
@@ -30,7 +33,8 @@ def documents():
             "support": settings.SUPPORT_EMAIL,
             "operator": settings.OPERATOR,
             "hours": settings.DRAFT_HOURS,
-            "days": settings.HISTORY_DAYS,
+            "days": max(days, settings.HISTORY_DAYS),
+            "archive": f"до {days} дней после загрузки" if days else "только на время обработки",
         }.items():
             content = content.replace("{{" + k + "}}", str(value))
         result[name] = {"content": content, "version": hashlib.sha256(content.encode()).hexdigest()}

@@ -93,7 +93,7 @@
       if(files.length!==1)return fail('Загрузите одну книгу за раз.');
       const file=files[0];
       if(!/\.xlsx?$/i.test(file.name))return fail('Выберите файл Excel с расширением .xls или .xlsx.');
-      if(!file.size||file.size>12*1024*1024)return fail('Пустой или слишком большой файл. Лимит — 12 МБ.');
+      if(!file.size||file.size>Number(f.dataset.limit)*1024*1024)return fail('Пустой или слишком большой файл. Лимит — '+f.dataset.limit+' МБ.');
       busy=true;drop.hidden=true;loading.hidden=false;error.hidden=true;
       $('#upload-name').textContent=file.name;
       const progress=$('progress',loading);
@@ -109,7 +109,7 @@
       req.onerror=req.ontimeout=()=>fail('Потеряно соединение. Проверьте историю перед повторной загрузкой.');
       req.onload=()=>{
         if(req.status===201 && req.response?.url)location.assign(req.response.url);
-        else fail(req.response?.error || (req.status===413?'Файл больше 12 МБ.':'Ошибка загрузки. Обновите страницу.'),req.response?.url);
+        else fail(req.response?.error || (req.status===413?'Файл больше '+f.dataset.limit+' МБ.':'Ошибка загрузки. Обновите страницу.'),req.response?.url);
       };
       req.send(data);
     }

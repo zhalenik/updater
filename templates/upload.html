@@ -11,15 +11,17 @@
   {% elif not branch %}
     <div class="empty welcome"><div class="connection-art"><div class="tile">{% icon 'sheet' 26 %}</div><span></span>{% icon "link" 22 %}<span></span><div class="yc-mark">Y</div></div><h2>Подключите филиал</h2><p>Выберите YCLIENTS, с которым будете работать. Для сверки нужен доступ к каталогу и складам.</p><a href="/app/connections/" class="btn primary large">Подключить YCLIENTS {% icon "right" 18 %}</a></div>
   {% else %}
-    <form method="post" id="upload" enctype="multipart/form-data" action="/api/upload/">{% csrf_token %}
+    <form method="post" id="upload" data-limit="{{file_policy.megabytes}}" enctype="multipart/form-data" action="/api/upload/">{% csrf_token %}
       <input type="hidden" name="branch" value="{{branch.id}}"><input type="hidden" name="kind" value="{{nav}}">
       <input type="file" id="file" name="file" accept=".xls,.xlsx" hidden>
       <div class="drop" id="drop">
         <div class="file-art" aria-hidden="true"><div class="paper"><i></i><i></i><i></i><i></i><i></i><i></i><b>X</b></div></div>
         <h2>Перетащите {% if receipt %}накладную{% else %}прайс{% endif %} сюда</h2>
-        <p>Одна книга XLS или XLSX до 12 МБ</p>
+        <p>Одна книга XLS или XLSX до {{file_policy.megabytes}} МБ</p>
         <button id="browse" class="btn primary large" type="button">{% icon 'upload' 18 %}Выбрать файл</button>
       </div>
+      <input type="hidden" name="keep_days" value="{{file_policy.days|stringformat:'d'}}">
+      {% if file_policy.days %}<label class="check archive-option"><input type="checkbox" name="no_archive" value="1"><span>Не сохранять оригинал в истории <small>По умолчанию зашифрованный файл доступен до {{file_policy.days}} дн.</small></span></label>{% endif %}
       <div id="uploading" class="empty" hidden><div class="spinner"></div><h2>Читаем таблицу</h2><p class="clip" id="upload-name"></p><progress value="0" max="100"></progress><small id="upload-status">Загружаем файл…</small></div>
       <div id="upload-error" class="notice error" role="alert" hidden></div>
     </form>

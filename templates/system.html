@@ -33,6 +33,14 @@
 <div class="pair"><span>Отправлено</span><b>{{mail_sent}}</b></div><div class="pair"><span>В очереди</span><b>{{mail_pending}}</b></div><div class="pair"><span>Не отправлено</span><b>{{mail_failed}}</b></div>
 {% if mail_failed %}<form action="/system/settings/save/" method="post" data-confirm="Вернуть все письма без подтверждения в очередь? Почтовый сервер мог принять некоторые из них.">{% csrf_token %}<button class="btn" name="action" value="retry">Повторить отправку</button></form>{% endif %}
 <small>Адрес и пароль меняются в закрытой конфигурации сервера.</small></section></div>
+<section class="section panel"><h2>Файлы и хранение</h2>
+<p>Оригиналов в архиве — {{original_count}} · {{archive_size|filesizeformat}} до шифрования.</p>
+<form action="/system/settings/save/" method="post" class="stack" data-confirm="Изменить параметры загрузки? При сокращении срока более старые оригиналы будут удалены без возможности восстановления.">
+{% csrf_token %}<input type="hidden" name="action" value="files">
+<div class="equal-grid"><label>Срок хранения, дней<input type="number" min="0" max="3650" required name="days" value="{{file_policy.days|stringformat:'d'}}"><small>От 0 до 3650. Ноль отключает архив оригиналов.</small></label>
+<label>Размер файла, МБ<input type="number" min="1" max="{{file_max}}" required name="megabytes" value="{{file_policy.megabytes}}"><small>От 1 до {{file_max}} МБ. Лимиты на распакованные данные сохраняются.</small></label></div>
+<small>Ограничения меняются сразу. При сокращении срока старые файлы становятся недоступными и удаляются при очистке. Продление действует на новые загрузки. Черновики хранятся отдельно до двух часов.</small>
+<button class="btn primary self">Сохранить параметры файлов</button></form></section>
 <section class="section panel"><h2>Настройки YCLIENTS</h2><p>Для маркетплейса используйте только реквизиты отдельного приложения Updater. Пустые поля сохраняют текущие значения.</p>
 <form action="/system/settings/save/" method="post" class="stack" autocomplete="off" data-confirm="Сохранить параметры подключения YCLIENTS для сервиса?">{% csrf_token %}
 <div class="equal-grid">

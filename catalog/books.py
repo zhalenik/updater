@@ -471,7 +471,7 @@ def parse(raw, ext):
     if not raw:
         raise InvalidWorkbook("Файл пуст.")
     if len(raw) > MAX_BYTES:
-        raise InvalidWorkbook("Файл больше 12 МБ. Разделите его на части.")
+        raise InvalidWorkbook("Файл больше 50 МБ. Разделите его на части.")
     ext = ext.lower()
     if ext not in ("xls", "xlsx"):
         raise InvalidWorkbook("Поддерживаются только файлы XLS и XLSX.")

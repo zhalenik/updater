@@ -16,7 +16,7 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.utils import timezone
 
-from catalog.limits import MAX_BYTES
+from catalog.limits import MIB
 
 from .models import Event, Limit
 
@@ -150,8 +150,8 @@ class WorkbookUpload(FileUploadHandler):
         self.file = io.BytesIO()
 
     def receive_data_chunk(self, raw_data, start):
-        if start + len(raw_data) > MAX_BYTES:
-            self.request.upload_error = "Файл больше 12 МБ. Разделите его на части."
+        if start + len(raw_data) > self.request.upload_mb * MIB:
+            self.request.upload_error = f"Файл больше {self.request.upload_mb} МБ. Разделите его на части."
             raise StopUpload()
         self.file.write(raw_data)
 
@@ -171,9 +171,16 @@ class Headers:
             length = int(request.META.get("CONTENT_LENGTH") or "0")
         except ValueError:
             length = -1
-        limit = MAX_BYTES + 65536 if request.path == "/api/upload/" else 1048576
+        limit = MIB
+        error = "Превышен размер запроса."
+        if request.path == "/api/upload/":
+            from .archive import policy
+
+            request.upload_mb = policy().megabytes
+            limit = request.upload_mb * MIB + 65536
+            error = f"Слишком большой файл. Лимит — {request.upload_mb} МБ."
         if length < 0 or length > limit:
-            return JsonResponse({"error": "Размер запроса превышен. Лимит файла — 12 МБ."}, status=413)
+            return JsonResponse({"error": error}, status=413)
         response = self.get_response(request)
         captcha = request.path in {"/register/", "/login/"}
         domains = (

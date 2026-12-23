@@ -414,7 +414,10 @@ def clean():
     Limit.objects.filter(expires__lt=now).delete()
     Challenge.objects.filter(created__lt=now - timedelta(hours=24)).delete()
     MarketIntent.objects.filter(created__lt=now - timedelta(hours=1)).delete()
+    from .archive import purge
+
+    purge(now)
     cutoff = now - timedelta(days=settings.HISTORY_DAYS)
-    for old in Run.objects.filter(finished__lt=cutoff)[:25]:
+    for old in Run.objects.filter(finished__lt=cutoff, original__isnull=True)[:25]:
         old.delete()
     Event.objects.filter(created__lt=cutoff).delete()

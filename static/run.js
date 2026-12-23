@@ -139,13 +139,17 @@
        action('approve',(stock?'К приёмке':'К обновлению')+' '+icon('right'),'primary',d.selected?'':'disabled'));
   }
   function protocol(){
-    head.innerHTML=(d.labels?'<a class="btn" href="/app/runs/'+d.id+'/labels/">'+icon('price')+'Ценники</a>':'')+(d.started?'<a class="btn" href="/app/runs/'+d.id+'/export/">'+icon('download')+'Протокол XLSX</a>':'')+
+    head.innerHTML=(d.archive?action('source',icon('sheet')+'Исходник'):'')+(d.labels?'<a class="btn" href="/app/runs/'+d.id+'/labels/">'+icon('price')+'Ценники</a>':'')+(d.started?'<a class="btn" href="/app/runs/'+d.id+'/export/">'+icon('download')+'Протокол XLSX</a>':'')+
        '<a href="'+(stock?'/app/receipt/':'/app/')+'" class="btn primary">'+icon('plus')+'Новый файл</a>';
     let state=d.state==='done'?'green':['failed','uncertain'].includes(d.state)?'red':'amber';
     const doc=stock?'<p class="small">'+[d.warehouse_name,d.invoice?'Накладная № '+d.invoice:'',d.document?'Документ YCLIENTS № '+d.document:'',d.amount&&d.state==='done'?receiptSum():''].filter(Boolean).map(E).join(' · ')+'</p>':'';
     main.innerHTML='<div class="panel summary"><i class="tile '+state+'">'+icon(d.state==='done'?'checkcircle':'info',25)+'</i>'+
       '<div class="grow"><h2>'+E(d.label)+'</h2><p>'+E(d.message)+'</p>'+(d.pricing.source?'<p class="small">'+E(d.pricing_label)+'</p>':'')+doc+'</div>'+
       (d.started?'<div class="summary-result"><b>'+fmt(d.ok)+' / '+fmt(d.total)+'</b><small>успешных позиций</small></div>':'')+'</div>';
+    if(d.archive){
+      const archive=$('#archive-panel');
+      if(archive){archive.hidden=false;$('#archive-date').textContent=new Date(d.archive).toLocaleDateString('ru-RU');}
+    }
     if(d.started)renderList();
   }
   function renderList(){
@@ -211,7 +215,7 @@
     function selectedSheet(){return parent&&$('.sheet-setup[data-sheet="'+index+'"]',parent);}
     function columns(){
       const div=selectedSheet();
-      if(!div)return d.selection[String(index)]?.mapping||{};
+      if(!div)return d.selection?.[String(index)]?.mapping||{};
       return Object.fromEntries($$('[data-field]',div).filter(x=>x.value!=='').map(x=>[x.dataset.field,x.value]));
     }
     function titles(){
@@ -317,7 +321,7 @@
       hint.textContent=data.columns[selected]+' · '+(fields[name]||'не использовать')+'. Нажмите «Применить и сверить» в окне столбцов, чтобы сохранить.';
     };
     search.value=$('#src-line').value='';
-    sheet.innerHTML=d.options.sheets.map((s,i)=>option(i,s.name,index)).join('');
+    sheet.innerHTML=(d.options?.sheets||[]).map((s,i)=>option(i,s.name,index)).join('');
     sheet.onchange=()=>{clearTimeout(timer);index=Number(sheet.value);search.value=$('#src-line').value='';read();};
     previous.onclick=()=>read(page-1);next.onclick=()=>read(page+1);
     search.oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>read(),340);};
@@ -569,7 +573,7 @@
       case 'prev':page=Math.max(1,page-1);load();break;
       case 'next':page=Math.min(d.pages,page+1);load();break;
       case 'warehouse':warehouse();break;
-      case 'source':original(Number(Object.keys(d.selection)[0]||0));break;
+      case 'source':original(Number(Object.keys(d.selection||{})[0]||0));break;
       case 'mapping':mapping();break;
       case 'pricing':pricing();break;
       case 'approve':approval();break;

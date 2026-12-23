@@ -13,6 +13,10 @@ def shared(request):
         "host": settings.PUBLIC_HOST,
         "year": timezone.localdate().year,
     }
+    if request.path in ("/", "/app/", "/app/receipt/", "/system/settings/"):
+        from .archive import policy
+
+        result["file_policy"] = policy()
     if getattr(request, "user", None) and request.user.is_authenticated:
         account = Account.objects.select_related("user").filter(user=request.user).first()
         if not account:

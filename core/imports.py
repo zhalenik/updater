@@ -18,7 +18,7 @@ from catalog import pricing
 from catalog.limits import MAX_BYTES, MAX_OUTPUT, InvalidWorkbook
 from catalog.numbers import norm
 
-from . import review
+from . import archive, review
 from .jobs import TERMINAL, finish
 from .models import Account, Connection, Draft, Line, Run
 from .security import UserError, api, audit, digest, payload, positive, seal, take, text, unseal
@@ -26,7 +26,7 @@ from .security import UserError, api, audit, digest, payload, positive, seal, ta
 
 def parse_upload(raw, ext):
     if len(raw) > MAX_BYTES:
-        raise InvalidWorkbook("Размер книги превышает 12 МБ.")
+        raise InvalidWorkbook("Размер книги превышает 50 МБ.")
     if ext not in ("xls", "xlsx"):
         raise InvalidWorkbook("Допустимы только XLS и XLSX.")
     if settings.LOCAL and not settings.PARSER_URL:
@@ -134,13 +134,23 @@ def upload(request):
         run.save()
         audit("upload.invalid", user, str(exc), run, "warning")
         return JsonResponse({"error": str(exc), "url": f"/app/runs/{run.pk}/"}, status=422)
-    finally:
-        del raw
     with transaction.atomic():
         Account.objects.select_for_update().get(user=user)
         if pending_count(user) >= 4:
             raise UserError("Закройте один из открытых черновиков.")
+        current_policy = archive.policy()
+        if len(raw) > current_policy.megabytes * 1024 * 1024:
+            raise UserError(f"Файл больше {current_policy.megabytes} МБ.", 413)
         run.save()
+        keep = request.POST.get("keep_days")
+        saved_days = (
+            min(current_policy.days, int(keep))
+            if keep is not None and keep.isascii() and keep.isdecimal() and len(keep) <= 4
+            else current_policy.days
+        )
+        if request.POST.get("no_archive") != "1":
+            archive.store(run, raw, saved_days)
+        del raw
         Draft.objects.create(run=run, workbook=seal(book, f"book:{run.pk}"))
         audit("run.upload", user, f"Листов — {len(book['sheets'])}, объём — {file.size} байт.", run)
     return JsonResponse({"url": f"/app/runs/{run.pk}/"}, status=201)
@@ -153,6 +163,7 @@ def compact(r):
         "pricing": r.pricing,
         "pricing_label": pricing.describe(r.pricing),
         "labels": r.state in TERMINAL and r.succeeded > 0,
+        "archive": archive.until(r) if r.state in TERMINAL else None,
         "state": r.state,
         "label": r.get_state_display(),
         "message": r.message,

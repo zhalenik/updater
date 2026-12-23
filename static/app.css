@@ -863,3 +863,10 @@ tr[data-href]:hover td{background:#fafbff}
  #src-grid{min-height:170px}
  .source-link small{display:none}
 }
+
+.archive-panel{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:15px 0;padding:16px 21px}
+.archive-panel .actions{gap:16px;flex-wrap:wrap}
+.archive-panel small,.archive-option small{display:block;font-size:12px;margin-top:3px}
+#upload .archive-option{margin:17px auto 0;width:fit-content;font-size:13px;font-weight:510}
+.archive-panel .plain{font-size:13px}
+#head-actions{flex-wrap:wrap}
