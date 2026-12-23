@@ -152,6 +152,7 @@ def read_draft(run):
         draft.save(update_fields=["reference"])
         current.stats = review.stats(current)
         current.selection = run.selection
+        current.storages = ref["warehouses"]
         current.notes = notes
         current.state = "review"
         current.total = len(lines)
@@ -204,6 +205,11 @@ def apply_prices(run, api, perms, lines):
             except (UserError, Stopped) as exc:
                 raise YCError(UNKNOWN, unknown=True) from exc
             line.observed = review.snapshot(fresh)
+            line.observed["stock"] = {
+                str(s["id"]): fresh.get("stock", {}).get(str(s["id"]))
+                for s in run.storages
+                if allowed(perms, "read", s["id"])
+            }
             if any(fresh[k] != line.after.get(k, before[k]) for k in ("retail", "buy")) or any(
                 fresh[k] != before[k]
                 for k in ("title", "sku", "barcode", "unit_id", "service_unit_id", "category_id")
@@ -344,6 +350,7 @@ def receive(run, api, perms, lines):
         line.changed = timezone.now()
         line.observed = {
             "received": line.after["qty"],
+            "retail": idx.items[line.good].get("retail"),
             "buy": line.after["buy"],
             "balance": amount(Decimal(line.before.get("qty") or "0") + Decimal(line.after["qty"]), True),
         }

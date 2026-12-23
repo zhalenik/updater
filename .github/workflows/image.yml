@@ -43,6 +43,7 @@ jobs:
           ruff check
           node --check static/app.js
           node --check static/run.js
+          node --check static/labels.js
           docker compose -f deploy/truenas.yaml config --quiet
           UPDATER_LOCAL=1 python manage.py makemigrations --check --dry-run
       - name: Run offline PostgreSQL tests

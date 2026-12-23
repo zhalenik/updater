@@ -14,6 +14,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
+from catalog import pricing
 from catalog.limits import MAX_BYTES, MAX_OUTPUT, InvalidWorkbook
 from catalog.numbers import norm
 
@@ -149,6 +150,9 @@ def compact(r):
     return {
         "id": str(r.pk),
         "kind": r.kind,
+        "pricing": r.pricing,
+        "pricing_label": pricing.describe(r.pricing),
+        "labels": r.state in TERMINAL and r.succeeded > 0,
         "state": r.state,
         "label": r.get_state_display(),
         "message": r.message,
@@ -179,7 +183,7 @@ def goods_label(g):
     return {k: g[k] for k in ("id", "title", "sku", "barcode", "retail", "buy", "unit", "category")}
 
 
-def line_data(line):
+def line_data(line, run):
     return {
         "id": line.id,
         "row": line.row,
@@ -194,6 +198,11 @@ def line_data(line):
         "note": line.note,
         "before": line.before,
         "after": line.after,
+        "planned": line.after
+        if line.method == "manual"
+        else pricing.plan(line.source, run.kind, run.pricing)[0]
+        if run.pricing and run.state == "review"
+        else {},
         "observed": line.observed,
         "new": line.new_item,
         "created": line.created_good,
@@ -249,7 +258,7 @@ def state(request, job):
     if request.GET.get("light") == "1":
         if r.started:
             data["recent"] = [
-                line_data(line)
+                line_data(line, r)
                 for line in r.lines.filter(changed__isnull=False).order_by("-changed", "-seq")[:8]
             ]
         return JsonResponse(data)
@@ -281,7 +290,7 @@ def state(request, job):
         page = pager.get_page(request.GET.get("page"))
         data.update(
             {
-                "rows": [line_data(line) for line in page],
+                "rows": [line_data(line, r) for line in page],
                 "found": pager.count,
                 "page": page.number,
                 "pages": pager.num_pages,
@@ -322,6 +331,18 @@ def advance(r):
     return JsonResponse(compact(r))
 
 
+def validate_basis(selection, rule):
+    if not rule:
+        return
+    calculated = rule["source"] != "file"
+    if not calculated and rule["adjust"] == "none" and rule["update_buy"]:
+        return
+    field = "buy" if calculated else "retail"
+    if any(field not in spec["mapping"] for spec in selection.values()):
+        label = "закупочной цены" if calculated else "цены продажи"
+        raise UserError(f"Для этого правила укажите столбец {label} на каждом выбранном листе.")
+
+
 @require_POST
 @api
 @transaction.atomic
@@ -332,18 +353,47 @@ def revise(request, job):
     if action == "mapping":
         book = unseal(run.draft.workbook, f"book:{run.pk}")
         run.selection = review.mappings(book, data.get("sheets"), run.kind)
+        validate_basis(run.selection, run.pricing)
+        run.lines.all().delete()
         run.state = "preparing"
         run.message = "Собираем таблицу по выбранным столбцам"
         audit("run.mapping", run.user, "Обновлена схема столбцов.", run)
+    elif action in ("pricing", "sample"):
+        try:
+            new_rule = pricing.rule(data.get("pricing"))
+        except ValueError as exc:
+            raise UserError(str(exc)) from exc
+        if run.kind == "receipt":
+            new_rule["update_buy"] = True
+        validate_basis(run.selection, new_rule)
+        if action == "sample":
+            take(f"price_preview:{request.user.pk}", 180, 60)
+            for title, row, src in run.lines.exclude(method="manual").values_list("title", "row", "source")[
+                :60
+            ]:
+                try:
+                    example = pricing.sample(src, new_rule)
+                except ValueError as exc:
+                    raise UserError(str(exc)) from exc
+                if example:
+                    return JsonResponse({"row": row, "title": title, **example})
+            return JsonResponse({})
+        if new_rule == pricing.rule({}):
+            new_rule = {}
+        if run.pricing != new_rule:
+            run.pricing = new_rule
+            run.state = "preparing"
+            run.message = "Пересчитываем цены из исходных значений"
+            audit("run.pricing", run.user, pricing.describe(new_rule), run)
     elif action == "bulk":
         mode = data.get("mode")
         if mode not in ("include", "exclude"):
             raise UserError("Проверьте действие.")
         qs = filtered(run, {"group": text(data.get("group", ""), 16), "q": text(data.get("q", ""), 90)})
         if mode == "exclude":
-            qs.filter(selected=True).update(selected=False)
+            qs.update(selected=False, excluded=True)
         else:
-            qs.filter(group__in=review.READY).update(selected=True)
+            qs.filter(group__in=review.READY).update(selected=True, excluded=False)
     elif action == "warehouse":
         if run.kind != "receipt":
             raise UserError("Неизвестная операция.")

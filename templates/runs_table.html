@@ -4,5 +4,5 @@
 <td><a class="file-link" href="/app/runs/{{r.pk}}/"><i class="excel">{% icon 'sheet' 18 %}</i><span><b title="{{r.filename}}">{{r.filename}}</b><small>{{r.get_kind_display}}{% if r.invoice %} · {{r.invoice}}{% endif %}</small></span></a></td>
 <td>{{r.branch}}</td><td>{{r.created|date:"d.m.Y · H:i"}}</td>
 <td>{% if r.started %}{{r.succeeded}} из {{r.total}}{% elif r.state == 'review' %}Строк — {{r.total}}{% else %}—{% endif %}</td>
-<td><span class="pill {{r.state}}">{{r.get_state_display}}</span></td><td>{% icon 'next' 16 %}</td>
+<td><span class="pill {{r.state}}">{{r.get_state_display}}</span>{% if r.finished and r.succeeded %}<a class="print-shortcut" href="{% url 'labels' r.pk %}">Ценники</a>{% endif %}</td><td>{% icon 'next' 16 %}</td>
 </tr>{% endfor %}</tbody></table></div>

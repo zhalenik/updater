@@ -6,12 +6,13 @@ from itertools import islice
 
 from django.db.models import Count, Q
 
-from catalog.matching import IDENTITY, PRICES, Index, extract, guess, parse_values, validate_mapping
+from catalog.matching import IDENTITY, PRICES, Index, extract, guess, validate_mapping
 from catalog.numbers import key, norm, number
+from catalog.pricing import plan
 
 from .models import Line
 from .security import UserError, positive, text
-from .yclients import allowed, blocked, transaction_cost
+from .yclients import YCError, allowed, blocked, transaction_cost
 
 READY = ("matched", "new")
 GROUPS = {
@@ -51,6 +52,12 @@ def reference(api, book, kind, progress):
     storages = []
     categories = {}
     units = {}
+    if kind == "price":
+        try:
+            storages = api.warehouses(perms)
+        except YCError:
+            # Missing warehouse access must not prevent a price comparison.
+            pass
     if kind == "receipt":
         if not allowed(perms, "receipt"):
             raise UserError("В YCLIENTS нет права на приход товаров. Проверьте раздел «Склад».")
@@ -162,16 +169,39 @@ def prepare(run, book, ref):
         notes.append(
             f"Листов в книге — {len(book['sheets'])}. Для обработки выбрано — {len(run.selection)}."
         )
+    # Repricing reuses original cells and preserves manual decisions. Mapping changes
+    # clear the old projection explicitly, so stale links cannot move to another row.
+    previous = (
+        {(prev.sheet, prev.row): prev for prev in run.lines.filter(Q(excluded=True) | Q(method="manual"))}
+        if run.pk and not run._state.adding
+        else {}
+    )
+    kept = 0
     ignored = 0
     for pos, spec in run.selection.items():
         tab = book["sheets"][int(pos)]
         before = len(lines)
         for n, src in extract(tab, spec, run.kind):
-            line = Line(run=run, seq=len(lines) + 1, row=n, sheet=tab["name"], source=src, group="matched")
+            saved = previous.get((tab["name"], n))
+            if saved and saved.method == "manual" and saved.source == src:
+                saved.seq = len(lines) + 1
+                saved.pk = None
+                lines.append(saved)
+                kept += 1
+                continue
+            line = Line(
+                run=run,
+                seq=len(lines) + 1,
+                row=n,
+                sheet=tab["name"],
+                source=src,
+                group="matched",
+                excluded=bool(saved and saved.excluded),
+            )
             lines.append(line)
             g, line.method, line.candidates, reason = idx.find(src)
             line.title = (src.get("title") or src.get("sku") or src.get("barcode") or "Без названия")[:250]
-            values, errors = parse_values(src, run.kind)
+            values, errors = plan(src, run.kind, run.pricing)
             line.after = values
             if any(src.get(k, "").startswith("⚠") for k in IDENTITY):
                 errors.append("Ошибка Excel в поле товара.")
@@ -200,11 +230,13 @@ def prepare(run, book, ref):
                 line.group = "check"
                 line.note = " ".join(warnings)[:400]
             else:
-                line.selected = True
+                line.selected = not line.excluded
         ignored += max(0, sum(n > spec["header"] for n, _ in tab["rows"]) - (len(lines) - before))
+    if kept:
+        notes.append(f"Сохранены ручные правки в строках — {kept}. Правило цен к ним не применялось.")
     dupes = Counter(line.good for line in lines if line.good)
     for line in lines:
-        if line.good and dupes[line.good] > 1:
+        if line.good and dupes[line.good] > 1 and line.method != "manual":
             line.selected = False
             if line.group in {"matched", "same"}:
                 line.group = "check"
@@ -237,7 +269,8 @@ def edit(line, run, ref, data):
     action = data.get("action")
     if action == "skip":
         line.selected = False
-        line.save(update_fields=["selected"])
+        line.excluded = True
+        line.save(update_fields=["selected", "excluded"])
         return
     if action == "select":
         if line.group not in READY:
@@ -245,7 +278,8 @@ def edit(line, run, ref, data):
         if line.good and run.lines.filter(selected=True, good=line.good).exclude(pk=line.pk).exists():
             raise UserError("Эта карточка уже выбрана в другой строке.")
         line.selected = True
-        line.save(update_fields=["selected"])
+        line.excluded = False
+        line.save(update_fields=["selected", "excluded"])
         return
     if action not in ("link", "new"):
         raise UserError("Неизвестное действие.")
@@ -302,6 +336,7 @@ def edit(line, run, ref, data):
         line.new_item = creation
         line.after = values
         line.group = "new"
+    line.excluded = False
     line.method = "manual"
     line.note = "Сверено вручную." if line.after else "Изменений нет."
     line.candidates = []

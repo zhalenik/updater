@@ -169,7 +169,11 @@ def allowed(permissions, action, warehouse=None):
     if permissions.get("storages_access") is not True:
         return False
     if action == "read":
-        return True
+        return (
+            not warehouse
+            or not permissions.get("storages_limited_access")
+            or str(warehouse) in {str(i) for i in permissions.get("storages_ids", [])}
+        )
     if action in ("retail", "buy"):
         prop = "selling" if action == "retail" else "cost"
         return bool(
@@ -354,7 +358,7 @@ class API:
         return [
             {"id": positive(s["id"]), "title": sanitized(s.get("title"))}
             for s in res
-            if isinstance(s, dict) and allowed(perms, "receipt", s.get("id"))
+            if isinstance(s, dict) and s.get("id") and allowed(perms, "read", s["id"])
         ]
 
     def categories(self):
