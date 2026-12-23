@@ -202,6 +202,11 @@ def plan(run, api, perms, source, originals, idx):
         live = masked(idx.items.get(old.good, {}), perms)
         line = base_line(run, old, live)
         line.after = receipt_target(old)
+        if not allowed(perms, "read", source.warehouse):
+            line.before.pop("qty", None)
+        expected = old.before.get("qty") if run.receipt_removed else old.observed.get("balance")
+        if expected is not None and "qty" in line.before and line.before["qty"] != expected:
+            line.source["expected"] = {"qty": expected}
         try:
             if issue:
                 raise UserError(issue)

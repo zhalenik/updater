@@ -118,11 +118,22 @@ def source(request, job):
         bottom = part[-1][0]
         merges = [m for m in sheet.get("merges", []) if top <= m[0] <= bottom]
     formulas = sheet.get("formulas", {})
+    # Map each *physical* row separately. Mixed tables can move a field halfway down a sheet.
+    links = {}
+    if book.get("normalized") and book.get("original_sheets"):
+        normalized = book["sheets"][i]
+        targets = normalized["spec"]["mapping"]
+        for n, _ in part:
+            raw = normalized.get("coords", {}).get(str(n), {})
+            pairs = [(targets[f], col) for f, col in raw.items() if f in targets]
+            if pairs:
+                links[str(n)] = {a: int(b) for a, b in pairs} if clean else {b: int(a) for a, b in pairs}
     return JsonResponse(
         {
             "index": i,
             "sheets": [tab["name"] for tab in tabs],
             "rows": part,
+            "links": links,
             "formulas": {str(n): formulas[str(n)] for n, _ in part if str(n) in formulas},
             "columns": [column_name(str(col)) for col in range(width)],
             "headings": [c["label"] for c in sheet.get("spec", {}).get("columns", [])],

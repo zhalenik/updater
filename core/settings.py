@@ -195,5 +195,5 @@ LOGGING = {
 }
 
 # The worker alone receives the key. Web only needs the availability flag.
-DEEPSEEK_KEY = cfg("DEEPSEEK_KEY")
+DEEPSEEK_KEY = cfg("AI_API_KEY") or cfg("DEEPSEEK_KEY")
 AI_ENABLED = cfg("AI_ENABLED", "0") in ("1", "true", True)

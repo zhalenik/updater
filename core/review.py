@@ -275,10 +275,10 @@ def prepare(run, book, ref):
                 ):
                     errors = [products.FIELD_NOTE]
                 line.group = "error"
-                line.note = " ".join(errors)[:400]
+                line.note = " ".join([*errors, ai_warning]).strip()[:400]
             elif g and not line.after and run.kind == "price":
                 line.group = "same"
-                line.note = "Выбранные поля уже актуальны."
+                line.note = (ai_warning + " Выбранные поля уже актуальны.").strip()[:400]
             elif not g and not line.candidates:
                 line.group = "missing"
                 line.note = (
@@ -286,6 +286,7 @@ def prepare(run, book, ref):
                     if run.kind == "receipt"
                     else "Выберите товар вручную или пропустите строку."
                 )
+                line.note = (ai_warning + " " + line.note).strip()[:400]
             elif warnings:
                 line.group = "check"
                 line.note = " ".join(warnings)[:400]

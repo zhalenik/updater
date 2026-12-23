@@ -27,7 +27,7 @@
   <div id="actionbar" hidden></div>
 </div>
 <dialog id="source-file" aria-label="Исходный файл">
-  <div class="dialog-top"><h2>Исходный файл</h2><button class="plain" data-close aria-label="Закрыть">{% icon "close" 20 %}</button></div>
+  <div class="dialog-top"><h2>Исходный файл</h2><button type="button" class="btn tiny" id="src-switch" hidden>{% icon "swap" 16 %}<span></span></button><button class="plain" data-close aria-label="Закрыть">{% icon "close" 20 %}</button></div>
   <div class="source-filters">
     <select aria-label="Лист" id="src-sheet"></select>
     <div class="search scan-search">{% icon "search" 16 %}<input type="search" maxlength="100" placeholder="Поиск по листу" aria-label="Поиск по листу" id="src-search">{% include "scan_button.html" %}</div>

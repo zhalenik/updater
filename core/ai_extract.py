@@ -5,6 +5,7 @@ import re
 from decimal import Decimal
 from itertools import islice
 
+from catalog.evidence import explicit_header, header_warnings, line_evidence
 from catalog.matching import (
     EXTRA_FIELDS,
     FOOTER,
@@ -53,13 +54,13 @@ def sanitized(row):
     return {i: deepseek.scrub(v, sheet=True)[:220] for i, v in row.items()}
 
 
-def worksheet_input(book):
+def worksheet_input(book, kind="price"):
     if len(book["sheets"]) > 12 or sum(len(s["rows"]) for s in book["sheets"]) > MAX_ROWS:
         raise AIError("large")
     blocks = []
     for i, tab in enumerate(book["sheets"]):
         rows = [(n, new) for n, row in tab["rows"] if (new := sanitized(row))]
-        context = rows[:5]
+        context = []
         part = []
         size = 0
         for row in rows:
@@ -67,13 +68,19 @@ def worksheet_input(book):
             if length > 24000:
                 raise AIError("large")
             if part and (len(part) >= BLOCK or size + length > 37000):
-                blocks.append((i, part, [] if part[0] == rows[0] else context))
+                blocks.append((i, part, context))
+                # Carry the last clear heading forward when a supplier's layout changes mid-sheet.
+                latest = next((r for r in reversed(part) if explicit_header(r[1], kind)), None)
+                if latest:
+                    context = [latest]
+                elif not context:
+                    context = part[:5]
                 part = []
                 size = 0
             part.append(row)
             size += length
         if part:
-            blocks.append((i, part, [] if part[0] == rows[0] else context))
+            blocks.append((i, part, context))
     if len(blocks) > MAX_REQUESTS:
         raise AIError("large")
     return blocks
@@ -107,7 +114,7 @@ def mapping(group, extras, kind, tab):
 def interpret(run, book, pulse):
     if book.get("pages"):
         return pages(run, book, pulse)
-    blocks = worksheet_input(book)
+    blocks = worksheet_input(book, run.kind)
     collected = [{} for s in book["sheets"]]
     for b, (i, rows, context) in enumerate(blocks, 1):
         pulse(f"AI агент · читаем документ · блок {b} из {len(blocks)}")
@@ -150,16 +157,6 @@ def interpret(run, book, pulse):
     return collected
 
 
-def numeric_evidence(value, text, quantity=False):
-    numeric = number(value, quantity)
-    if not numeric:
-        return False
-    # A text layer can contain broken spaces and grouping separators. Compare only complete numbers.
-    return any(
-        number(t, quantity) == numeric for t in re.findall(r"(?<!\d)\d{1,12}(?:[.,]\d{1,4})?(?!\d)", text)
-    )
-
-
 def pages(run, book, pulse):
     results = []
     for i, image in enumerate(book["pages"]):
@@ -178,6 +175,7 @@ def pages(run, book, pulse):
         ):
             raise AIError("page")
         text = book["texts"][i]
+        physical = [norm(line) for line in text.splitlines() if line.strip()]
         out = {}
         for n, vals in enumerate(rows, 1):
             if (
@@ -205,10 +203,8 @@ def pages(run, book, pulse):
             reason = ""
             if n in flags or not text.strip():
                 reason = "Сверьте распознанную строку со сканом."
-            elif any(not numeric_evidence(src[k], text, k == "qty") for k in (*PRICES, "qty") if k in src):
-                reason = "Числа не подтверждаются текстом страницы PDF."
-            elif not any(key(src.get(k), k) and key(src.get(k), k) in key(text, k) for k in IDENTITY):
-                reason = "Проверьте название и коды в PDF."
+            else:
+                reason = line_evidence(src, vals[-1], physical)
             buy, qty, total = number(src.get("buy")), number(src.get("qty"), True), number(vals[-1])
             if buy and qty and total and abs(Decimal(buy) * Decimal(qty) - Decimal(total)) > Decimal(".01"):
                 reason = "Цена × количество расходятся с суммой строки PDF."
@@ -279,6 +275,13 @@ def normalize(book, data, idx, kind):
                 found[n] = (cols, "")
             if corrections:
                 notes.append(f"{tab['name']} · указали РРЦ до округления по связанным столбцам.")
+            conflicts = header_warnings(tab, found, kind)
+            for n, warning in conflicts.items():
+                found[n] = (found[n][0], warning)
+            if conflicts:
+                notes.append(
+                    f"{tab['name']} · сопоставление AI расходится с заголовками в {len(conflicts)} строках. Требуется проверка."
+                )
             restored = restore_missing(tab, idx, kind, found, notes)
         flags = {}
         coords = {}

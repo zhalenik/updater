@@ -190,7 +190,7 @@ def normalized(field, value):
 
 
 def masked(g, perms):
-    if perms.get("storages_goods_prime_cost_view_access") is not True:
+    if g and perms.get("storages_goods_prime_cost_view_access") is not True:
         return {**g, "buy": ""}
     return g
 
@@ -220,6 +220,10 @@ def conflict(row, note):
 
 def price_check(old, line, good, perms, idx=None):
     line.after = price_target(old)
+    if perms.get("storages_goods_prime_cost_view_access") is not True:
+        if "buy" in line.after:
+            del line.after["buy"]
+            raise UserError("Недостаточно прав для сверки себестоимости.")
     if not good:
         raise UserError("Товар не найден в исходном филиале.")
     reason = blocked(good, "price")
@@ -239,9 +243,12 @@ def price_check(old, line, good, perms, idx=None):
         line.group = "same"
         line.note = "Уже восстановлено. Повторной записи не будет."
         return
-    for field in line.after:
-        if old.observed[field] != good[field]:
-            raise UserError(f"{LABELS[field]} — после операции значение изменилось.")
+    changed = {field: old.observed[field] for field in line.after if old.observed[field] != good[field]}
+    if changed:
+        line.source["expected"] = changed
+        if len(changed) == 1:
+            raise UserError(f"{LABELS[next(iter(changed))]} — после операции значение изменилось.")
+        raise UserError("Несколько полей изменились после операции. Сверьте их с протоколом.")
     if idx is not None:
         for field in IDENTITY:
             code = key(line.after.get(field), field)

@@ -129,12 +129,17 @@ class WholeOperation(RollbackFlow):
         data = self.status(child)
         self.assertEqual(data["stats"]["error"]["count"], 1)
         self.assertIn("изменилось", data["rows"][1]["note"])
+        self.assertEqual(data["rows"][1]["source"]["expected"], {"retail": "1990"})
+        self.assertNotIn("expected", data["rows"][0]["source"])
+        self.assertEqual(data["rows"][1]["before"]["retail"], "2001")
+        self.assertEqual(data["rows"][1]["after"]["retail"], "1850")
         self.confirm(child, 409)
         self.assertEqual(len(self.api.writes), 2)
         self.api.raw[2]["cost"] = 1990
         self.edit(child, "recheck", 202)
         self.assertEqual(child.total, 2)
         child = self.cycle()
+        self.assertNotIn("expected", self.status(child)["rows"][1]["source"])
         self.confirm(child)
         self.assertEqual(self.cycle().state, "done")
         self.assertEqual(len(self.api.writes), 4)
@@ -221,6 +226,30 @@ class WholeOperation(RollbackFlow):
         self.assertEqual(len(self.api.writes), 2)
         self.post(child, "cancel")
         self.assertEqual(child.state, "cancelled")
+
+    def test_cost_permission_is_checked_before_disclosing_the_comparison(self):
+        parent = self.done()
+        self.api.rights["storages_goods_prime_cost_view_access"] = False
+        self.api.raw[1]["actual_cost"] = 790
+        child = self.preview(parent)
+        for row in self.status(child)["rows"]:
+            self.assertEqual(row["group"], "error")
+            self.assertFalse(row["before"].get("buy"))
+            self.assertNotIn("buy", row["after"])
+            self.assertNotIn("expected", row["source"])
+        self.confirm(child, 409)
+        self.assertEqual(len(self.api.writes), 2)
+
+    def test_multiple_conflicts_show_all_protocol_values(self):
+        parent = self.done()
+        self.api.raw[2].update(cost=1970, actual_cost=1300)
+        child = self.preview(parent)
+        self.assertEqual(
+            self.status(child, group="error")["rows"][0]["source"]["expected"],
+            {"retail": "1990", "buy": "1400"},
+        )
+        self.confirm(child, 409)
+        self.assertEqual(len(self.api.writes), 2)
 
     def test_no_changing_columns_or_row_ids(self):
         child = self.preview(self.done())
@@ -384,6 +413,10 @@ class ReceiptReversal(RollbackFlow):
         parent = self.done(self.draft())
         self.api.raw[2]["actual_amounts"][0]["amount"] = 9
         child = self.preview(parent)
+        self.assertEqual(
+            child.lines.get(good=2).source["expected"],
+            {"qty": parent.lines.get(good=2).observed["balance"]},
+        )
         self.assertEqual(child.lines.filter(group="error").count(), 1)
         self.confirm(child, 409)
         self.assertFalse(self.api.deletions)

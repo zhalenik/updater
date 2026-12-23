@@ -156,6 +156,12 @@ class Documents(Flow):
         self.assertEqual(original["rows"][-1][1]["3"], "B-02")
         self.assertEqual(cleaned["rows"][0][1]["0"], "B-02")
         self.assertEqual(cleaned["headings"][0], "Артикул")
+        self.assertEqual(cleaned["links"]["5"]["0"], 3)
+        self.assertEqual(original["links"]["5"]["3"], 0)
+        self.assertEqual(cleaned["links"]["5"]["3"], 2)
+        self.assertEqual(original["links"]["5"]["2"], 3)
+        self.assertEqual(cleaned["links"]["2"]["3"], 3)
+        self.assertEqual(r.lines.filter(selected=True).count(), 2)
         download = self.client.get(f"/app/runs/{r.pk}/clean/")
         self.assertContains(download, "Маска")
         self.assertNotContains(download, "Ещё раздел")
@@ -164,6 +170,23 @@ class Documents(Flow):
         self.assertEqual(r.ai_status, "regular")
         self.assertFalse(r.lines.filter(ai_used=True).exists())
         self.assertEqual(self.invoke.call_count, 2)
+
+    def test_header_conflict_requires_row_check_even_with_plausible_prices(self):
+        # Both numbers are in range and the new price is above cost so ordinary range checks cannot catch it.
+        raw = book([["A-01", ROWS[0][1], ROWS[0][2], 1200, 1150, 3], ROWS[1]])
+        self.invoke.side_effect = [
+            {"groups": [[2, 2, 0, 1, 2, 4, 3, -1], [3, 3, 0, 1, 2, 3, 4, -1]]},
+            {"links": [[1, 1], [2, 1]]},
+        ]
+        r = self.ai(raw=raw)
+        first = r.lines.first()
+        self.assertEqual(first.group, "check", first.note)
+        self.assertIn("заголовку", first.note)
+        self.assertIn("E2", first.note)
+        self.assertIn("D2", first.note)
+        self.assertFalse(first.selected)
+        self.assertTrue(r.lines.last().selected)
+        self.assertEqual(self.status(r)["charge"], 1)
 
     def test_no_ai_link_on_remapped_identity(self):
         self.invoke.side_effect = [{"groups": [[2, 3, 0, 1, 2, 3, 4, -1]]}, {"links": [[1, 0], [2, 1]]}]
@@ -266,6 +289,19 @@ class Documents(Flow):
         self.assertEqual(self.client.get(f"/app/runs/{r.pk}/clean/").status_code, 404)
         self.assertFalse(Draft.objects.filter(run=r).exists())
 
+    def test_pdf_neighbor_price_cannot_be_confirmed_elsewhere_on_page(self):
+        # Exact SKU match, but amount and prices all come from another product.
+        self.invoke.side_effect = [
+            {"rows": [["A-01", "", "Hair 250 ml", "1400", "", "2", "2800"]]},
+            {"links": [[1, 1]]},
+        ]
+        r = self.ai("receipt", sample_pdf(), "mixed.pdf")
+        line = r.lines.get()
+        self.assertEqual(line.group, "check", line.note)
+        self.assertIn("строке этого товара", line.note)
+        self.assertFalse(line.selected)
+        self.assertEqual(self.status(r)["charge"], 0)
+
     def test_pdf_guess_not_in_document_needs_check(self):
         self.invoke.side_effect = [
             {"rows": [["A-01", "", "Hair", "851", "", "3", "2551.50"]]},
@@ -358,3 +394,50 @@ class Documents(Flow):
         self.assertFalse(Draft.objects.filter(run=r).exists())
         self.assertEqual(self.invoke.call_count, 1)
         self.balance(10)
+
+
+class IndependentChecks(SimpleTestCase):
+    def test_nearest_heading_guides_later_blocks_even_if_model_includes_a_header(self):
+        from catalog.evidence import header_warnings
+
+        first = {"0": "Артикул", "1": "Закупка", "2": "РРЦ"}
+        later = {"0": "Артикул", "1": "РРЦ", "2": "Закупка"}
+        rows = [(1, first), (2, {"0": "X-1", "1": "990", "2": "1250"}), (3, later)]
+        rows += [(n, {"0": f"X-{n}", "1": "1250", "2": "990"}) for n in range(4, 10)]
+        tab = {"rows": rows}
+        with patch.object(ai_extract, "BLOCK", 4):
+            blocks = ai_extract.worksheet_input({"sheets": [tab]})
+        self.assertEqual(blocks[0][2], [])
+        self.assertEqual(blocks[1][2], [(3, later)])
+        self.assertEqual(blocks[2][2], [(3, later)])
+        mapping = ({"sku": "0", "buy": "1", "retail": "2"}, "")
+        flags = header_warnings(tab, {2: mapping, 3: mapping, 4: mapping}, "price")
+        self.assertEqual(set(flags), {3, 4})
+        self.assertIn("заголовок", flags[3])
+        self.assertIn("B4", flags[4])
+
+    def evidence(self, line, qty, buy, total="", title="Hair 250 ml"):
+        from catalog.evidence import line_evidence
+        from catalog.numbers import norm
+
+        return line_evidence({"sku": "A-01", "title": title, "buy": buy, "qty": qty}, total, [norm(line)])
+
+    def test_distinct_numbers_and_identity(self):
+        self.assertTrue(self.evidence("A-01 Hair 250 ml 1 800", "1", "250"))
+        self.assertTrue(self.evidence("A-01 Hair 250 ml 800", "1", "800"))
+        self.assertTrue(self.evidence("A-01 Hair 250 ml 3", "3", "3"))
+        self.assertTrue(self.evidence("A-011 Hair 250 ml 3 800", "3", "800"))
+        self.assertTrue(self.evidence("A-01 Hair 250 ml 3 800", "3", "800", "2400"))
+        self.assertTrue(self.evidence("A-01 Hair 250 ml 3 800.15", "3", "800"))
+        self.assertTrue(self.evidence("A-01 Hair 250 ml 2 1 400,50", "2", "400.50"))
+        self.assertTrue(self.evidence("A-01 Hair 250 ml 2 1’400", "2", "400"))
+        self.assertTrue(self.evidence("A-01 Hair 250 ml 2 20% 1804", "2", "20"))
+        self.assertFalse(self.evidence("A-01 Hair 250 ml 3 800.00 2 400,00", "3", "800", "2400"))
+        self.assertFalse(self.evidence("A-01 Hair 250 ml 2 1 400,50 2 801,00", "2", "1400.50", "2801"))
+
+    def test_duplicated_identifier_on_page_is_ambiguous(self):
+        from catalog.evidence import line_evidence
+
+        self.assertTrue(
+            line_evidence({"sku": "A-01", "qty": "3", "buy": "800"}, "", ["a-01 3 800", "a-01 4 800"])
+        )
