@@ -46,6 +46,10 @@ class Command(BaseCommand):
                     worked = bool(run)
                     if run:
                         jobs.execute(run)
+                    else:
+                        from core.printcatalog import work
+
+                        worked = work()
             except Exception as exc:
                 logger.error("Worker loop: %s", type(exc).__name__)
                 if opts["once"]:

@@ -34,6 +34,7 @@ SAFE_FIELDS = (
     "unit_id",
     "service_unit_id",
     "category_id",
+    "category",
     "ratio",
     "modified",
 )

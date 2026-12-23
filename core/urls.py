@@ -1,6 +1,18 @@
 from django.urls import path
 
-from . import archive, connections, identity, imports, labels, market, source, staff, support, views
+from . import (
+    archive,
+    connections,
+    identity,
+    imports,
+    labels,
+    market,
+    printcatalog,
+    source,
+    staff,
+    support,
+    views,
+)
 
 handler400 = "core.security.invalid"
 handler403 = "core.security.forbidden"
@@ -17,6 +29,11 @@ urlpatterns = [
     path("legal/<str:kind>/", identity.legal, name="legal"),
     path("app/", views.home, name="home"),
     path("app/receipt/", views.home, {"kind": "receipt"}, name="receipt"),
+    path("app/labels/", labels.labels, name="catalog_labels"),
+    path("api/labels/catalog/", printcatalog.refresh, name="label_catalog"),
+    path("api/labels/status/", printcatalog.status, name="label_status"),
+    path("api/labels/templates/", labels.templates, name="label_templates"),
+    path("api/labels/preview/", labels.preview, name="label_preview"),
     path("app/history/", views.history, name="history"),
     path("app/runs/<uuid:job>/", views.detail, name="run"),
     path("app/runs/<uuid:job>/export/", imports.export, name="export"),

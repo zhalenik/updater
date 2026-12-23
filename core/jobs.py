@@ -41,6 +41,9 @@ def finish(run, state, msg):
     if current.state in TERMINAL:
         return
     if current.started:
+        from .models import PrintCatalog
+
+        PrintCatalog.objects.filter(connection__company=current.company, state="ready").delete()
         current.lines.filter(state__in=("pending", "review")).update(state="skipped", selected=False)
         current.lines.filter(state="created").update(
             state="created_only", note="Карточка создана. Приход не подтверждён."
@@ -351,6 +354,10 @@ def receive(run, api, perms, lines):
         line.observed = {
             "received": line.after["qty"],
             "retail": idx.items[line.good].get("retail"),
+            "sku": idx.items[line.good].get("sku"),
+            "barcode": idx.items[line.good].get("barcode"),
+            "unit": idx.items[line.good].get("unit"),
+            "category": idx.items[line.good].get("category"),
             "buy": line.after["buy"],
             "balance": amount(Decimal(line.before.get("qty") or "0") + Decimal(line.after["qty"]), True),
         }
@@ -391,7 +398,7 @@ def clean():
     from django.conf import settings
     from django.contrib.sessions.models import Session
 
-    from .models import Challenge, Limit, MarketIntent
+    from .models import Challenge, Limit, MarketIntent, PrintCatalog
 
     now = timezone.now()
     for r in Run.objects.filter(state__in=["preparing", "review"], expires__lte=now)[:50]:
@@ -410,6 +417,8 @@ def clean():
                     "failed",
                     "Работа прервалась. Проверьте выполненные операции. Повторная отправка отключена.",
                 )
+    PrintCatalog.objects.filter(expires__lte=now).delete()
+    PrintCatalog.objects.exclude(connection__state="active").delete()
     Session.objects.filter(expire_date__lt=now).delete()
     Limit.objects.filter(expires__lt=now).delete()
     Challenge.objects.filter(created__lt=now - timedelta(hours=24)).delete()

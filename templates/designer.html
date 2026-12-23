@@ -1,0 +1,88 @@
+{% load ui %}
+<dialog class="design-dialog" id="design-dialog" aria-labelledby="editor-title">
+ <div class="dialog-top"><h2 id="editor-title">Редактор ценника</h2><button class="plain" aria-label="Закрыть" data-close>{% icon 'close' %}</button></div>
+ <div class="design-panels">
+  <div class="design-left">
+   <div class="design-tools">
+    <label>Ширина, мм<input type="number" step="0.1" min="8" max="210" id="tag-width"></label>
+    <label>Высота, мм<input type="number" step="0.1" min="6" max="297" id="tag-height"></label>
+    <label>Валюта<select id="tag-currency"><option value="р.">р.</option><option value=" ₽">₽</option><option value=" руб.">руб.</option><option value="">Без валюты</option></select></label>
+    <label class="check"><input type="checkbox" id="tag-cents">Всегда копейки</label>
+   </div>
+   <div id="canvas-frame"><div id="canvas-area" role="group" aria-label="Макет ценника"><img alt="" id="design-preview" draggable="false"><div id="frames"></div></div></div>
+   <div class="board-foot"><small id="live-name"></small><label class="check"><input type="checkbox" id="no-frames">Без рамок редактора</label></div>
+   <small>Двигайте поле мышью или пальцем. Потяните угол, чтобы изменить размер. Стрелки сдвигают на 0,1 мм, с Shift — на 1 мм.</small>
+   <div id="canvas-validation" class="notice warn" hidden></div>
+   <div class="print-pair add-block"><label>Добавить поле<select id="add-kind">{% for k,v in layout_tags.items %}<option value="{{k}}" {% if k == 'name' %}selected{% endif %}>{{v}}</option>{% endfor %}</select></label>
+   <button id="add-tag" class="btn soft">{% icon 'plus' 16 %}Добавить</button></div>
+  </div>
+  <div class="design-right">
+    <div class="print-pair"><label>Поля макета<select id="current-tag"></select></label><button class="btn danger" id="drop-tag" aria-label="Удалить поле" title="Удалить поле">{% icon 'close' 16 %}</button></div>
+    <div class="field-grid" id="positions">
+      <label>Слева, мм<input type="number" step=".1" min="0" data-prop="x"></label>
+      <label>Сверху, мм<input type="number" step=".1" min="0" data-prop="y"></label>
+      <label>Ширина поля<input type="number" step=".1" min="1" data-prop="w"></label>
+      <label>Высота поля<input type="number" step=".1" min=".1" data-prop="h"></label>
+    </div>
+    <label id="tag-text"><span>Текст</span><input type="text" maxlength="160" data-prop="text"><small></small></label>
+    <div class="design-right" id="font-tools">
+     <label>Шрифт<select data-prop="font">{% for key,name in fonts %}<option value="{{key}}">{{name}}</option>{% endfor %}</select></label>
+     <div class="field-grid"><label>Высота, мм<input type="number" step=".1" min=".5" max="120" data-prop="size"></label>
+     <label>По горизонтали<select data-prop="align"><option value="left">Слева</option><option value="center">По центру</option><option value="right">Справа</option></select></label></div>
+     <div class="actions"><label class="check"><input type="checkbox" data-prop="bold">Жирный</label><label class="check"><input type="checkbox" data-prop="invert">Негатив</label></div>
+     <small>Высота задаётся по цифрам. Длинный текст подстраивается под рамку.</small>
+    </div>
+    <div class="actions layers"><button class="btn tiny" id="down-layer">На задний план</button><button class="btn tiny" id="up-layer">Вперёд</button></div>
+  </div>
+ </div>
+ <div class="design-end"><button class="link danger" type="button" id="delete-template">Удалить шаблон</button><div class="actions"><button type="button" class="btn" id="save-template">Сохранить как…</button><button class="btn primary" type="button" id="accept-design">Применить</button></div></div>
+</dialog>
+<dialog id="save-layout" aria-labelledby="save-layout-title">
+ <div class="dialog-top"><h2 id="save-layout-title">Сохранить шаблон</h2><button class="plain" aria-label="Закрыть" data-close>{% icon 'close' %}</button></div>
+ <form class="stack"><label>Название<input name="name" maxlength="60" placeholder="Например, полка 58 × 40" required></label>
+ <small>Сохраним макет, способ экспорта и его параметры в вашем кабинете.</small>
+ <label class="check"><input name="overwrite" type="checkbox">Заменить текущий шаблон</label>
+ <div class="notice warn" role="alert" hidden></div>
+ <div class="actions"><button type="button" class="btn" data-close>Отмена</button><button class="btn primary" type="submit">Сохранить</button></div></form>
+</dialog>
+<dialog id="export-dialog" aria-labelledby="export-title">
+ <div class="dialog-top"><h2 id="export-title">Настроить экспорт</h2><button class="plain" aria-label="Закрыть" data-close>{% icon 'close' %}</button></div>
+ <form class="stack" id="print-params">
+  <small id="export-desc"></small>
+  <div class="stack" data-modes="pdf print">
+   <label>Бумага<select name="paper"><option value="roll">Рулон · одна этикетка на страницу</option><option value="a4">A4 · 210 × 297 мм</option><option value="a5">A5 · 148 × 210 мм</option><option value="a6">A6 · 105 × 148 мм</option><option value="letter">Letter · 215,9 × 279,4 мм</option><option value="custom">Свой размер листа</option></select></label>
+   <div class="stack" id="sheet-settings">
+    <div class="field-grid" id="custom-sheet"><label>Ширина листа, мм<input name="sheetWidth" type="number" min="10" max="600" step=".1"></label><label>Высота листа, мм<input name="sheetHeight" type="number" min="10" max="900" step=".1"></label></div>
+    <label class="check"><input type="checkbox" name="landscape">Повернуть лист на 90°</label>
+    <div class="field-grid">
+      <label>Поля слева и справа, мм<input name="marginX" type="number" min="0" max="100" step=".1"></label>
+      <label>Сверху и снизу, мм<input name="marginY" type="number" min="0" max="100" step=".1"></label>
+      <label>Между столбцами, мм<input name="gapX" type="number" min="0" max="50" step=".1"></label>
+      <label>Между рядами, мм<input name="gapY" type="number" min="0" max="50" step=".1"></label>
+    </div>
+    <label>Пропустить мест в начале первого листа<input name="offset" type="number" min="0" max="5000" step="1"></label>
+    <div class="page-estimate" id="page-estimate"></div>
+   </div>
+   <label class="check"><input type="checkbox" name="outline">Тонкий контур для вырезания</label>
+  </div>
+  <div class="stack" data-modes="zpl tspl png">
+   <label>Разрешение принтера<select name="dpi"><option>203</option><option>300</option><option>600</option></select></label>
+   <label data-modes="tspl">Зазор между этикетками, мм<input name="gap" type="number" min="0" max="40" step=".1"></label>
+   <label data-modes="png" class="check"><input type="checkbox" name="mono">Только чёрный и белый</label>
+   <label id="threshold">Порог чёрного · 32–240<input name="threshold" type="number" min="32" max="240" step="1"></label>
+   <small id="pixels"></small>
+  </div>
+  <div class="stack" data-modes="niimbot csv xlsx">
+   <fieldset><legend>Столбцы файла</legend><div class="field-grid">{% for key,label in data_tags %}<label class="check"><input type="checkbox" name="columns" value="{{key}}">{{label}}</label>{% endfor %}</div></fieldset>
+   <label class="check"><input type="checkbox" name="repeat">Одна строка на каждую наклейку</label>
+   <small id="copies-info">При отключении добавится столбец «Количество».</small>
+   <label class="check"><input type="checkbox" name="header">Первая строка с заголовками</label>
+   <label class="check"><input type="checkbox" name="numeric">Цена числом, без валюты</label>
+   <label data-modes="csv">Разделитель<select name="delimiter"><option value=";">Точка с запятой</option><option value=",">Запятая</option><option value="tab">Табуляция</option></select></label>
+   <label>Подпись цены<select name="currency"><option value="р.">р.</option><option value=" ₽">₽</option><option value=" руб.">руб.</option><option value="">Без валюты</option></select></label>
+   <label class="check"><input type="checkbox" name="cents">Всегда показывать копейки</label>
+  </div>
+  <div class="notice warn" hidden role="alert"></div>
+  <div class="actions"><button type="button" class="btn" data-close>Отмена</button><button class="btn primary" type="submit">Применить</button></div>
+ </form>
+</dialog>

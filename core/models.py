@@ -300,3 +300,25 @@ class Original(models.Model):
     run = models.OneToOneField(Run, on_delete=models.CASCADE, primary_key=True, related_name="original")
     ciphertext = models.BinaryField()
     expires = models.DateTimeField(db_index=True)
+
+
+class LabelTemplate(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="label_templates")
+    name = models.CharField(max_length=60)
+    content = models.JSONField(default=dict)
+    updated = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated"]
+        constraints = [models.UniqueConstraint(fields=["user", "name"], name="template_by_name")]
+
+
+class PrintCatalog(models.Model):
+    connection = models.OneToOneField(Connection, on_delete=models.CASCADE, primary_key=True)
+    generation = models.PositiveIntegerField()
+    token = models.UUIDField(default=uuid.uuid4, unique=True)
+    state = models.CharField(max_length=12, default="queued", db_index=True)
+    message = models.CharField(max_length=200, blank=True)
+    snapshot = models.BinaryField(default=bytes)
+    updated = models.DateTimeField(default=timezone.now)
+    expires = models.DateTimeField(default=draft_expiry, db_index=True)

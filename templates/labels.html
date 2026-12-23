@@ -1,46 +1,70 @@
 {% extends "base.html" %}{% load static ui %}
-{% block title %}Ценники · {{run.filename}}{% endblock %}
-{% block head %}<script defer src="{% static 'labels.js' %}"></script>{% endblock %}
+{% block title %}Ценники{% if run %} · {{run.filename}}{% endif %}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'print.css' %}">
+<script defer src="{% static 'picker.js' %}"></script>
+<script defer src="{% static 'designer.js' %}"></script>
+<script defer src="{% static 'labels.js' %}"></script>
+{% endblock %}
 {% block content %}
-<div id="labels" data-limit="{{limit|stringformat:'d'}}">
-<a class="muted link" href="{% url 'run' run.pk %}">{% icon 'back' 16 %} К протоколу</a>
+<div id="labels" data-limit="{{limit|stringformat:'d'}}" data-branch="{{catalog_branch.pk|default:''}}" data-title="{{print_branch}}" data-source="{% if run %}{{run.kind}}{% else %}catalog{% endif %}">
+{% if run %}<a class="muted link" href="{% url 'run' run.pk %}">{% icon 'back' 16 %} К протоколу</a>{% endif %}
 <div class="page-head run-title"><div><h1>Ценники</h1>
-<div class="row-sub"><span>{% icon 'branch' 16 %}{{run.branch}}</span><span>{% icon 'file' 16 %}{{run.filename}}</span><span>{{run.finished|date:"d.m.Y · H:i"}} МСК</span></div></div></div>
+<div class="row-sub">{% if run %}<span>{% icon 'branch' 16 %}{{run.branch}}</span><span>{% icon 'file' 16 %}{{run.filename}}</span><span>{{run.finished|date:"d.m.Y · H:i"}} МСК</span>{% else %}<span>Выберите товары из каталога или откройте завершённую операцию.</span>{% endif %}</div></div>
+{% if run %}<a class="btn" href="{% url 'catalog_labels' %}">{% icon 'barcode' 17 %} Из каталога</a>{% else %}<a class="btn" href="/app/history/">{% icon 'history' 17 %} Из истории</a>{% endif %}
+</div>
 <div class="label-layout">
-  <section class="panel label-options">
-    <div class="label-paper"><svg viewBox="0 0 300 100" role="img" aria-label="Пример ценника"><text x="150" y="76" id="label-preview" text-anchor="middle" font-size="94" font-weight="700" fill="#12151a"></text></svg></div>
-    <div class="label-measure">30 × 10 мм · цифры 7 мм в PDF</div>
-    {% if run.kind == 'price' %}
-    <label>Склад для подсчёта<select id="stocks" {% if not run.storages %}disabled{% endif %}>{% for w in run.storages %}<option value="{{w.id|stringformat:'d'}}" {% if w.id == default %}selected{% endif %}>{{w.title}}</option>{% empty %}<option>Остатки недоступны</option>{% endfor %}</select></label>
-    <label class="check" id="extra-choice"><input type="checkbox" id="extra">Включить товары, у которых изменилась только себестоимость</label>
-    {% else %}
-    <div><small>Склад приёмки</small><b>{{run.warehouse_name}}</b></div>
-    {% endif %}
-    <div id="sticker-total" class="pair" aria-live="polite"></div>
-    <div id="label-issue" class="notice warn" role="alert" hidden></div>
-    <form method="post" class="stack" id="label-download">{% csrf_token %}
-      <input type="hidden" name="counts" id="label-counts">
-      <button class="btn primary large" name="format" value="xlsx" disabled>{% icon "sheet" 18 %} Excel для NIIMBOT</button>
-      <button class="btn" name="format" value="pdf" disabled>{% icon "download" 17 %} PDF 30 × 10 мм</button>
-    </form>
-    <details class="instructions"><summary>Как печатать в NIIMBOT</summary>
-      <ol><li>Сохраните Excel на телефоне. Откройте в NIIMBOT шаблон 30 × 10 мм.</li><li>В источниках данных выберите Excel и подключите файл. Первая строка содержит заголовок.</li><li>Привяжите к текстовому полю столбец «Цена». Оставьте только это поле, выровняйте по центру.</li><li>Выберите все строки и одну копию каждой. Повторы уже учтены. Сначала проверьте одну наклейку.</li></ol>
-      <p>Если в вашей версии приложения нет импорта Excel, используйте PDF в совместимом приложении. Выберите масштаб 100% и отключите подгонку к странице.</p>
-    </details>
-  </section>
-  <section class="label-main">
-    <div class="label-intro"><h2>Количество наклеек</h2>
-      <p>Цены {% if run.kind == 'price' %}и остатки{% endif %} на момент операции. По умолчанию берём {% if run.kind == 'receipt' %}количество из приёмки{% else %}остаток только для товаров с новой ценой продажи{% endif %}. Количество можно изменить вручную.</p>
+ <section class="panel label-options">
+  <div class="print-pair"><label>Шаблон<select id="template-list"></select></label>
+    <button class="btn" type="button" id="edit-design" title="Открыть редактор" aria-label="Редактировать шаблон">{% icon 'edit' 18 %}</button></div>
+  <button type="button" class="label-demo" id="print-edit" aria-label="Открыть макет ценника"><img alt="Пример ценника" id="print-sample" hidden><span>Готовим пример…</span></button>
+  <div class="label-measure" id="print-measure"></div>
+  <div class="notice warn" hidden id="print-error" role="alert"></div>
+  <label>Способ экспорта<select id="output-type">
+    <optgroup label="Данные для приложения"><option value="niimbot">Excel для NIIMBOT</option><option value="xlsx">Excel · XLSX</option><option value="csv">CSV · UTF-8</option></optgroup>
+    <optgroup label="Готовые ценники"><option value="print">Печать через PDF</option><option value="pdf">Скачать PDF</option><option value="png">Изображения · PNG</option></optgroup>
+    <optgroup label="Термопринтер"><option value="zpl">Zebra · ZPL</option><option value="tspl">TSC · TSPL</option></optgroup>
+  </select></label>
+  <div><small id="print-summary"></small><button class="link print-link" type="button" id="edit-output">{% icon 'tune' 16 %}Настроить экспорт</button></div>
+  <div id="sticker-total" class="pair" aria-live="polite"></div>
+  <div id="label-issue" class="notice warn" role="alert" hidden></div>
+  <form method="post" class="stack" id="label-download" rel="noopener">{% csrf_token %}
+    <input type="hidden" name="counts"><input type="hidden" name="layout"><input type="hidden" name="params"><input type="hidden" name="format"><input type="hidden" name="catalog">
+    <button class="btn primary large" type="submit" disabled>{% icon "download" 17 %}<span id="download-name">Скачать</span></button>
+  </form>
+  <details class="instructions" id="niimbot-help"><summary>Как печатать в NIIMBOT</summary>
+    <ol><li>Сохраните Excel на телефоне. В приложении откройте шаблон под свой рулон, например 30 × 10 мм.</li><li>Выберите «Источник данных», свяжите с Excel и откройте файл. По умолчанию первая строка содержит заголовки.</li><li>Привяжите к текстовому полю столбец «Цена». Размер шрифта и выравнивание задайте в NIIMBOT.</li><li>Если в файле одна строка на наклейку, печатайте по одной копии каждой строки. Сначала проверьте одну наклейку.</li></ol>
+    <p>Доступность импорта зависит от приложения. Готовый макет со шрифтом можно выгрузить в PDF или PNG.</p>
+  </details>
+ </section>
+ <section class="label-main">
+  <div class="label-intro"><h2>{% if run %}Количество наклеек{% else %}Каталог YCLIENTS{% endif %}</h2>
+   {% if run %}<p>Данные на момент операции. По умолчанию берём {% if run.kind == 'receipt' %}количество из приёмки{% else %}остаток для товаров с новой ценой продажи{% endif %}. Количество можно изменить вручную.</p>
+   {% elif not catalog_branch %}<div class="panel stack"><p>Для выбора из каталога подключите филиал. Макет можно настроить уже сейчас.</p><div><a class="btn primary" href="/app/connections/">Подключить YCLIENTS</a></div></div>
+   {% else %}<p>Отметьте товары и укажите число копий. Щёлкните по цене для предпросмотра.</p>{% endif %}
+  </div>
+  {% if run or catalog_branch %}
+  {% if not run %}{% include "catalog_status.html" %}{% endif %}
+  <div id="catalog-area" {% if not run %}hidden{% endif %}>
+    <div class="stock-choices">
+    {% if run.kind != 'receipt' %}
+    <label>Склад для подсчёта<select id="stocks" {% if run and not run.storages %}disabled{% endif %}>{% for w in run.storages %}<option value="{{w.id|stringformat:'d'}}" {% if w.id == default %}selected{% endif %}>{{w.title}}</option>{% empty %}<option>Остатки недоступны</option>{% endfor %}</select></label>
+    {% else %}<div><small>Склад приёмки</small><b>{{run.warehouse_name}}</b></div>{% endif %}
+    <label id="category-wrap">Категория<select id="label-category"><option value="">Все категории</option></select></label>
     </div>
-    <div class="label-controls"><label class="search">{% icon 'search' 16 %}<input id="label-search" type="search" aria-label="Найти товар" placeholder="Товар или артикул"></label>
-      <div class="actions"><button type="button" class="plain" id="by-amount">{% if run.kind == 'receipt' %}По приёмке{% else %}По остатку{% endif %}</button>
+    {% if run.kind == 'price' %}<label class="check" id="extra-choice"><input type="checkbox" id="extra">Включить товары, у которых изменилась только себестоимость</label>{% endif %}
+    <div class="label-controls"><label class="search">{% icon 'search' 16 %}<input id="label-search" type="search" aria-label="Найти товар" placeholder="Товар, артикул, штрихкод"></label>
+      <label class="check"><input type="checkbox" id="only-selected">Выбранные</label>
+    </div>
+    <div class="label-controls mini"><small id="label-filter"></small><div class="actions"><button type="button" class="plain" id="by-amount">{% if run.kind == 'receipt' %}По приёмке{% else %}По остатку{% endif %}</button>
       <button type="button" class="plain" id="by-one">По одной</button><button type="button" class="plain" id="by-zero">Снять выбор</button></div></div>
-    <small id="label-filter"></small>
-    <div class="panel label-table" id="label-items"></div>
-    <div class="pager" id="label-pages"></div>
+    <div class="panel label-table" id="label-items"></div><div class="pager" id="label-pages"></div>
     <noscript>Включите JavaScript для выбора количества и выгрузки ценников.</noscript>
-  </section>
+  </div>
+  {% endif %}
+ </section>
 </div>
+{% include "designer.html" %}
 </div>
-{{entries|json_script:"label-data"}}
+{{entries|json_script:"label-data"}}{{presets|json_script:"print-presets"}}{{print_default|json_script:"print-default"}}
 {% endblock %}
