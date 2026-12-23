@@ -19,7 +19,7 @@ from catalog.limits import MAX_BYTES, MAX_OUTPUT, InvalidWorkbook
 from catalog.matching import LABELS, PRICES
 from catalog.numbers import norm
 
-from . import archive, products, review
+from . import archive, products, review, rollback
 from .jobs import TERMINAL, finish
 from .models import Account, Connection, Draft, Line, Run
 from .security import UserError, api, audit, digest, payload, positive, seal, take, text, unseal
@@ -185,6 +185,7 @@ def compact(r):
     return {
         "id": str(r.pk),
         "kind": r.kind,
+        "rollback": rollback.meta(r),
         "indexed": r.indexed,
         "ai": r.ai_status,
         "pdf": r.filename.lower().endswith(".pdf"),
@@ -193,7 +194,7 @@ def compact(r):
         "fields": list(products.fields(r)),
         "pricing": r.pricing,
         "pricing_label": pricing.describe(r.pricing),
-        "labels": r.state in TERMINAL and r.succeeded > 0,
+        "labels": r.state in TERMINAL and r.succeeded > 0 and not (r.kind == "rollback" and r.document),
         "archive": archive.until(r) if r.state in TERMINAL else None,
         "state": r.state,
         "label": r.get_state_display(),
@@ -315,7 +316,7 @@ def state(request, job):
                 for line in r.lines.filter(changed__isnull=False).order_by("-changed", "-seq")[:8]
             ]
         return JsonResponse(data)
-    if r.state == "review":
+    if r.state == "review" and r.kind != "rollback":
         ref = get_reference(r)
         if r.ai_status in ("ready", "local"):
             data.update(
@@ -354,7 +355,7 @@ def state(request, job):
                 "pages": pager.num_pages,
             }
         )
-        if r.state == "review":
+        if r.state == "review" and r.kind != "rollback":
             keys = {k for line in data["rows"] for k in line["candidates"]}
             data["candidates"] = [goods_label(g) for g in ref["goods"] if g["id"] in keys]
     return JsonResponse(data)
@@ -428,6 +429,18 @@ def revise(request, job):
     data = payload(request)
     run = editable(request, job, data)
     action = data.get("action")
+    if run.kind == "rollback":
+        if action != "recheck" or set(data) != {"action", "revision"}:
+            raise UserError("Откат возможен только для всего списка. Изменение строк недоступно.", 409)
+        take(f"rollback:{request.user.id}", 20, 600)
+        run.lines.all().delete()
+        run.state = "preparing"
+        run.stats = {}
+        run.updated = timezone.now()
+        run.revision += 1
+        run.message = "Повторно сверяем весь список с YCLIENTS"
+        run.save()
+        return JsonResponse(compact(run), status=202)
     if action == "regular":
         from .documents import restore
 
@@ -539,7 +552,10 @@ def launch(request, job):
             if not request.user.account.allowed:
                 raise UserError("Для запуска нужна действующая подписка.", 403)
             lines = list(run.lines.filter(selected=True))
-            review.validate_launch(run, lines)
+            if run.kind == "rollback":
+                rollback.validate(run, lines, data)
+            else:
+                review.validate_launch(run, lines)
             if run.ai_status in ("ready", "local") and data.get("verified") is not True:
                 raise UserError("Сверьте распознанные строки с оригиналом и подтвердите результат.")
             if type(data.get("count")) is not int or data.get("count") != len(lines):
@@ -557,11 +573,15 @@ def launch(request, job):
                 ):
                     raise UserError("Подтвердите количество создаваемых карточек.")
                 run.fingerprint = digest("receipt", run.company, run.warehouse, norm(run.invoice))
-                prior = Run.objects.filter(
-                    kind="receipt",
-                    company=run.company,
-                    state__in=("queued", "running", "done", "partial", "uncertain"),
-                ).exclude(pk=run.pk)
+                prior = (
+                    Run.objects.filter(
+                        kind="receipt",
+                        company=run.company,
+                        state__in=("queued", "running", "done", "partial", "uncertain"),
+                    )
+                    .exclude(pk=run.pk)
+                    .exclude(rollbacks__state="done")
+                )
                 if (
                     prior.filter(Q(fingerprint=run.fingerprint) | Q(file_hash=run.file_hash))
                     .exclude(state="partial", document="", submitting=False)
@@ -671,6 +691,11 @@ def export(request, job):
             "Комментарий",
             "Склад",
             "Документ",
+            "Операция",
+            "Исходный запуск",
+            "Остаток до",
+            "Остаток после",
+            "Удалена новая карточка",
             *[s for k in products.ATTRS for s in (LABELS[k] + " до", LABELS[k] + " после")],
         ]
         for line in r.lines.iterator(chunk_size=300):
@@ -698,6 +723,11 @@ def export(request, job):
                 line.note,
                 r.warehouse_name,
                 r.document,
+                r.get_kind_display(),
+                str(r.rollback_of_id or ""),
+                before.get("qty"),
+                after.get("qty", after.get("balance")),
+                "Да" if after.get("removed") else "",
                 *[v for k in products.ATTRS for v in (before.get(k), after.get(k))],
             ]
 

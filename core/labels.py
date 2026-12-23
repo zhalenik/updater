@@ -64,7 +64,7 @@ def entries(run, ids=None):
             "id": line.pk,
             "name": observed.get("title") or line.title,
             **{
-                k: observed.get(k) or line.before.get(k) or line.new_item.get(k) or line.source.get(k, "")
+                k: observed.get(k, line.before.get(k) or line.new_item.get(k) or line.source.get(k, ""))
                 for k in ("sku", "barcode", "category", "unit")
             },
             "retail": number(price) or "",
@@ -78,7 +78,7 @@ def entries(run, ids=None):
                 str(w["id"]): [copies(stock.get(str(w["id"]))), stock.get(str(w["id"]))]
                 for w in run.storages
             }
-            if run.kind == "price"
+            if run.kind != "receipt"
             else {},
         }
 
@@ -282,7 +282,9 @@ def export(request, run):
 @require_http_methods(["GET", "POST"])
 def labels(request, job=None):
     run = current(request, job) if job else None
-    if run and (run.state not in TERMINAL or not run.succeeded):
+    if run and (
+        run.state not in TERMINAL or not run.succeeded or (run.kind == "rollback" and run.document)
+    ):
         raise UserError("Ценники доступны после успешной записи товаров.", 409)
     if request.method == "POST":
         try:

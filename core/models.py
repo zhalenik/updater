@@ -137,6 +137,7 @@ class Run(models.Model):
     class Kind(models.TextChoices):
         PRICE = "price", "Обновление цен"
         RECEIPT = "receipt", "Приёмка"
+        ROLLBACK = "rollback", "Откат операции"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="runs")
@@ -145,6 +146,7 @@ class Run(models.Model):
     branch = models.CharField(max_length=180)
     company = models.PositiveBigIntegerField()
     kind = models.CharField(max_length=12, choices=Kind.choices)
+    rollback_of = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, related_name="rollbacks")
     state = models.CharField(max_length=20, choices=State.choices, default=State.PREPARING, db_index=True)
     filename = models.CharField(max_length=160)
     file_hash = models.CharField(max_length=64, blank=True)
@@ -155,6 +157,8 @@ class Run(models.Model):
     invoice = models.CharField(max_length=100, blank=True)
     document = models.CharField(max_length=32, blank=True)
     submitting = models.BooleanField(default=False)
+    receipt_removed = models.BooleanField(default=False)
+    rollback_meta = models.JSONField(default=dict)
     fingerprint = models.CharField(max_length=64, blank=True, db_index=True)
     pricing = models.JSONField(default=dict)
     indexed = models.BooleanField(default=False)
@@ -187,6 +191,11 @@ class Run(models.Model):
                 condition=Q(state__in=["queued", "running"]),
                 name="one_writer_per_branch",
             ),
+            models.UniqueConstraint(
+                fields=["rollback_of"],
+                condition=Q(state__in=["preparing", "reading", "review", "queued", "running", "done"]),
+                name="one_active_or_completed_rollback",
+            ),
         ]
         indexes = [
             models.Index(fields=["user", "-created"]),
@@ -196,6 +205,14 @@ class Run(models.Model):
     @property
     def active(self):
         return self.state in {"preparing", "reading", "queued", "running"}
+
+    @property
+    def can_reverse(self):
+        if not self.finished or not self.started or not self.succeeded:
+            return False
+        return self.kind == "price" or (
+            self.kind == "receipt" and self.state == "done" and bool(self.document)
+        )
 
     @property
     def progress(self):

@@ -5,7 +5,7 @@
   const root=$('#job');
   if(!root)return;
   const url='/api/runs/'+root.dataset.job+'/';
-  const stock=root.dataset.kind==='receipt';
+  const stock=root.dataset.kind==='receipt',undo=root.dataset.kind==='rollback';
   const csrf=$('[name=csrfmiddlewaretoken]').value;
   const main=$('#run-main'),head=$('#head-actions'),bar=$('#actionbar'),list=$('#list'),err=$('#run-error');
   const input=$('#query'),groups={matched:'Совпали',check:'Спорные',missing:'Не найдены',new:'К созданию',error:'Ошибки',same:'Без изменений',filtered:'Без повышения'};
@@ -99,11 +99,11 @@
   function render(){
     list.hidden=true;bar.hidden=true;bar.innerHTML='';head.innerHTML='';
     root.classList.toggle('review-page',d.state==='review');
-    if(d.state==='review'){review();return;}
+    if(d.state==='review'){if(undo)undoSummary();else review();return;}
     if(d.finished){protocol();return;}
     const running=d.started;
     const percent=d.progress||0;
-    const title=running?(stock?'Принимаем товары':'Обновляем товары'):d.state==='queued'?'Запуск в очереди':'Сверяем товары';
+    const title=running?(undo?'Восстанавливаем товары':stock?'Принимаем товары':'Обновляем товары'):d.state==='queued'?'Запуск в очереди':'Сверяем товары';
     if(!d.stopping&&!d.submitting)head.innerHTML=action('cancel',running?'Остановить':'Отменить');
     const info=running?'<div class="run-numbers">'+row('Выполнено',fmt(d.ok))+row('Ошибки',fmt(d.failed))+row('Осталось',fmt(Math.max(0,d.total-d.processed)))+'</div>':'';
     const recent=(d.recent||[]).map(r=>'<div class="recent-line"><span class="pill '+E(r.state)+'">'+E(results[r.state])+'</span><b>'+E(r.title)+'</b><small>'+E(r.note)+'</small></div>').join('');
@@ -160,14 +160,107 @@
        (mustChoose?action('fields','Выбрать поля '+icon('right'),'primary'):d.needs_mapping?action('mapping','Подтвердить столбцы '+icon('right'),'primary'):requireWarehouse?action('warehouse','Склад и накладная '+icon('right'),'primary'):
        action('approve',(stock?'К приёмке':'К обновлению')+' '+icon('right'),'primary',d.selected&&!(d.charge>d.available)?'':'disabled'));
   }
+  function undoSummary(){
+    const u=d.rollback;
+    const conflicts=d.stats.error?.count||0,already=d.stats.same?.count||0;
+    const blocked=conflicts>0||d.selected!==d.total||!d.total;
+    head.innerHTML=action('cancel','Отменить откат','ghost')+action('recheck',icon('refresh')+'Сверить заново');
+    const info=u.receipt?
+      (u.removed?'Документ уже отменён. Сверим остатки и завершим удаление созданных карточек.':
+        'Отменим приход по накладной № '+E(d.invoice)+' на склад «'+E(d.warehouse_name)+'». Документ № '+E(d.document)+' будет удалён из YCLIENTS.') :
+      'Вернём только те поля, которые менялись в исходной операции. Другие данные останутся прежними.';
+    const scope=u.original_total>d.total?'<p>Подтверждённых позиций — '+fmt(d.total)+' из '+fmt(u.original_total)+'. Пропущенные и неподтверждённые записи не затрагиваются.</p>':'';
+    const extra=u.source_uncertain?'<div class="notice warn">'+icon('alert')+'Сначала сверьте неподтверждённые изменения в YCLIENTS. Они не входят в этот откат.</div>':'';
+    const remove=u.created?'<div class="notice warn">'+icon('alert')+'<span><b>При приёмке создано карточек — '+fmt(u.created)+'</b>После отмены прихода удалим только созданные тогда карточки. Изменённые и использованные товары блокируют откат.</span></div>':'';
+    const title=blocked?'Есть расхождения':already===d.total?'Значения уже восстановлены':'Проверьте весь список';
+    const status=blocked?'Изменений не будет, пока есть расхождения. Проверьте товары в YCLIENTS и повторите сверку.':already===d.total?'Проверим итог ещё раз и сохраним протокол без повторной записи.':info;
+    main.innerHTML='<section class="panel summary undo-summary"><i class="tile '+(blocked?'amber':'blue')+'">'+icon(blocked?'alert':'undo',24)+'</i>'+
+      '<div class="grow"><h2>'+title+'</h2><p>'+status+'</p>'+scope+
+      '<small>Поиск и фильтры меняют только вид таблицы. Сверка доступна до '+E(d.expires)+' МСК.</small></div>'+
+      '<div class="summary-result"><b>'+fmt(d.total)+'</b><small>всего в списке</small></div></section>'+extra+remove;
+    renderList();
+    bar.hidden=false;
+    const label=blocked?'Расхождений — '+fmt(conflicts):'Весь список · '+fmt(d.total);
+    bar.innerHTML='<div><b>'+label+'</b><small>'+(blocked?'Откат приостановлен':already?'Уже восстановлено — '+fmt(already):'Без списания токенов')+'</small></div>'+
+      (blocked?action('issues',group==='error'?'Показать все':'К расхождениям','primary'):
+        action('confirm-undo',(already===d.total?'Проверить итог':'К откату')+' '+icon('right'),'primary'));
+  }
+  function undoRow(r){
+    const pre=d.state==='review',issue=r.group==='error',same=r.group==='same',u=d.rollback;
+    const state=pre?(issue?'error':same?'same':'ok'):r.state;
+    const label=pre?(issue?'Расхождение':same?'Восстановлено':'Сверено'):(results[r.state]||r.state);
+    const item='<td class="item"><small>'+E(r.sheet)+' · '+fmt(r.row)+'</small><b>'+E(r.title)+'</b><small>'+rowcodes(r.source)+(r.good?' · № '+r.good:'')+'</small></td>';
+    const value=(key,v)=>{
+      if(v==null)return '—';
+      if(v==='')return '<span class="muted">Пусто</span>';
+      if(['retail','buy'].includes(key))return money(v);
+      return ['qty','critical_amount','desired_amount'].includes(key)?fmt(v):E(v);
+    };
+    const cell=(data,title,after=false)=>{
+      let html='';
+      if(u.receipt){
+        if(after&&(data.remove||data.removed))html=pre&&!same?'<b>Карточка будет удалена</b>':'<b>Карточка удалена</b>';
+        else if(data.qty!=null)html=fmt(data.qty)+(r.before.unit?' '+E(r.before.unit):'');
+      }else{
+        html=Object.keys(r.after).filter(k=>fields[k]&&Object.prototype.hasOwnProperty.call(data,k)).map(k=>
+          '<div class="undo-value"><small>'+E(fields[k])+'</small><span>'+value(k,data[k])+'</span></div>').join('');
+      }
+      return '<td data-label="'+title+'">'+(html||'—')+'</td>';
+    };
+    const current=cell(r.before,pre?'Сейчас':'Было');
+    const next=cell(pre?r.after:r.observed,pre?'После отката':'Стало',true);
+    return '<tr>'+item+current+next+'<td class="match"><span class="pill '+E(state)+'">'+E(label)+'</span><small>'+E(r.note)+'</small></td></tr>';
+  }
+  function confirmUndo(){
+    if(d.state!=='review'||d.total!==d.selected||d.stats.error?.count||!d.total)return;
+    const dlg=$('#approve'),u=d.rollback;
+    const allSame=d.stats.same?.count===d.total;
+    const title=allSame?'Завершить сверку?':u.receipt?'Откатить приёмку?':'Откатить обновление?';
+    const details=u.receipt?row('Склад',E(d.warehouse_name))+row('Накладная',E(d.invoice))+row('Документ YCLIENTS','№ '+E(d.document))+
+      row('Созданных карточек',fmt(u.created)):'';
+    const msg=allSame?'Проверим все позиции повторно. Изменять значения не потребуется.':
+        u.receipt?((u.removed?'Документ уже отменён.':'Удалим документ прихода в YCLIENTS и проверим остатки.')+
+        (u.created?' Созданные при этой приёмке карточки будут удалены.':' Карточки товаров сохранятся.')):
+        'Вернём прежние значения для всего списка, включая строки за пределами текущего фильтра. Если до начала записи обнаружатся расхождения, откат остановится.';
+    const verify=u.receipt?'<label>Введите номер документа '+E(d.document)+'<input required name="document" autocomplete="off" inputmode="numeric" maxlength="32" placeholder="Номер документа YCLIENTS"></label>':'';
+    dlg.innerHTML=dialogTitle(title)+'<div class="preflight">'+row('Филиал',E(root.dataset.branch))+details+
+      row('Позиций в списке',fmt(d.total))+row('Уже восстановлено',fmt(d.stats.same?.count||0))+'</div>'+
+      '<p>'+msg+'</p><form class="stack">'+verify+'<label class="check"><input type="checkbox" required><span>'+
+      (allSame?'Проверил весь список.':u.created?'Подтверждаю откат всей приёмки и удаление созданных карточек.':'Подтверждаю откат всей операции.')+
+      '</span></label>'+errorBox+'<div class="actions"><button type="button" class="btn" data-close>Назад</button>'+
+      '<button class="btn '+(allSame?'primary':'undo-action')+'">'+(allSame?'Завершить сверку':'Откатить всё')+'</button></div></form>';
+    $('form',dlg).onsubmit=e=>{
+      e.preventDefault();
+      const confirmation={confirm:true,count:d.total,rollback_of:u.source};
+      if(u.receipt){
+        const id=e.target.elements.namedItem('document').value.trim();
+        if(id!==d.document)return showError('Укажите номер документа YCLIENTS из окна подтверждения.',dlg);
+        confirmation.document=id;
+        confirmation.remove_cards=u.created;
+      }
+      change('launch',confirmation,dlg,reset);
+    };
+    dlg.showModal();
+  }
   function protocol(){
-    head.innerHTML=(d.archive?action('source',icon('sheet')+'Исходник'):'')+(d.labels?'<a class="btn" href="/app/runs/'+d.id+'/labels/">'+icon('price')+'Ценники</a>':'')+(d.started?'<a class="btn" href="/app/runs/'+d.id+'/export/">'+icon('download')+'Протокол XLSX</a>':'')+
-       '<a href="'+(stock?'/app/receipt/':d.indexed?'/app/indexing/':'/app/')+'" class="btn primary">'+icon('plus')+(d.indexed?'Новая индексация':'Новый файл')+'</a>';
+    head.innerHTML=(d.archive?action('source',icon('sheet')+'Исходник'):'')+(d.labels&&d.rollback?.state!=='done'?'<a class="btn" href="/app/runs/'+d.id+'/labels/">'+icon('price')+'Ценники</a>':'')+(d.started?'<a class="btn" href="/app/runs/'+d.id+'/export/">'+icon('download')+'Протокол XLSX</a>':'')+
+       (undo?'<a href="/app/history/" class="btn primary">'+icon('history')+'Все операции</a>':'<a href="'+(stock?'/app/receipt/':d.indexed?'/app/indexing/':'/app/')+'" class="btn primary">'+icon('plus')+(d.indexed?'Новая индексация':'Новый файл')+'</a>');
     let state=d.state==='done'?'green':['failed','uncertain'].includes(d.state)?'red':'amber';
-    const doc=stock?'<p class="small">'+[d.warehouse_name,d.invoice?'Накладная № '+d.invoice:'',d.document?'Документ YCLIENTS № '+d.document:'',d.amount&&d.state==='done'?receiptSum():''].filter(Boolean).map(E).join(' · ')+'</p>':'';
+    const doc=stock||undo&&d.document?'<p class="small">'+[d.warehouse_name,d.invoice?'Накладная № '+d.invoice:'',d.document?'Документ YCLIENTS № '+d.document:'',stock&&d.amount&&d.state==='done'?receiptSum():''].filter(Boolean).map(E).join(' · ')+'</p>':'';
     main.innerHTML='<div class="panel summary"><i class="tile '+state+'">'+icon(d.state==='done'?'checkcircle':'info',25)+'</i>'+
       '<div class="grow"><h2>'+E(d.label)+'</h2><p>'+E(d.message)+'</p>'+(d.pricing.source?'<p class="small">'+E(d.pricing_label)+'</p>':'')+doc+(d.ai?'<p class="small">Токенов списано — '+fmt(d.charged)+'</p>':'')+'</div>'+
       (d.started?'<div class="summary-result"><b>'+fmt(d.ok)+' / '+fmt(d.total)+'</b><small>успешных позиций</small></div>':'')+'</div>';
+    if(!undo&&d.rollback){
+      const reverted=d.rollback.state==='done';
+      const link=d.rollback.id?'<a class="btn tiny" href="/app/runs/'+E(d.rollback.id)+'/">'+(reverted?'Протокол отката':'К откату')+icon('right',15)+'</a>':
+        '<button type="button" class="btn tiny" data-undo="'+E(d.id)+'" data-revision="'+d.revision+'">'+icon('undo',16)+'Откатить операцию</button>';
+      const text=reverted?'Операция отменена. Ниже сохранён первоначальный протокол.':d.rollback.id?'Для этой операции уже открыт откат.':'Перед откатом сверим весь список с YCLIENTS. Запись начнётся только после подтверждения.';
+      main.innerHTML+='<div class="undo-strip"><small>'+text+'</small>'+link+'</div>';
+    }
+    if(undo&&d.state!=='done'&&d.rollback?.source&&d.started){
+      const unknown=d.state==='uncertain';
+      main.innerHTML+='<div class="undo-strip"><small>'+(unknown?'Сверьте неподтверждённые операции в YCLIENTS.':'Подтверждённые изменения сохранены. Повторную сверку можно открыть из исходной операции.')+'</small><a class="btn tiny" href="/app/runs/'+E(d.rollback.source)+'/">Исходная операция '+icon('right',15)+'</a></div>';
+    }
     if(d.archive){
       const archive=$('#archive-panel');
       if(archive){archive.hidden=false;$('#archive-date').textContent=new Date(d.archive).toLocaleDateString('ru-RU');}
@@ -177,11 +270,11 @@
   function renderList(){
     list.hidden=false;
     const review=d.state==='review';
-    const tabs=review?[['',d.pricing.only_up?'По правилу':'Все',d.total-(d.stats.filtered?.count||0)],...Object.entries(groups).filter(([k])=>d.stats[k]?.count>0).map(([k,v])=>[k,v,d.stats[k].count]),['selected','Выбраны',d.selected]]:
+    const tabs=review&&undo?[['','Все позиции',d.total],['matched','К восстановлению',d.stats.matched?.count],['error','Расхождения',d.stats.error?.count],['same','Уже восстановлены',d.stats.same?.count]].filter(([k,,n])=>!k||n>0):review?[['',d.pricing.only_up?'По правилу':'Все',d.total-(d.stats.filtered?.count||0)],...Object.entries(groups).filter(([k])=>d.stats[k]?.count>0).map(([k,v])=>[k,v,d.stats[k].count]),['selected','Выбраны',d.selected]]:
       [['','Все строки'],['ok','Успешно',d.ok],['issues','Проверить',d.failed],['skipped','Пропущено']];
     $('#tabs').innerHTML=tabs.map(([k,label,count])=>'<button data-filter="'+k+'" aria-pressed="'+(k===group)+'">'+label+(count!=null?' <span>'+fmt(count)+'</span>':'')+'</button>').join('');
-    $('#bulk').innerHTML=review?'<small>'+lineCount(d.found)+' по фильтру</small><button class="plain" data-action="include">Выбрать готовые</button><button class="plain" data-action="exclude">Снять выбор</button>':'';
-    $('#bulk').hidden=!review;
+    $('#bulk').innerHTML=review&&!undo?'<small>'+lineCount(d.found)+' по фильтру</small><button class="plain" data-action="include">Выбрать готовые</button><button class="plain" data-action="exclude">Снять выбор</button>':'';
+    $('#bulk').hidden=!review||undo;
     const strip=$('#tabs'),chosen=$('[aria-pressed=true]',strip);
     if(chosen&&strip.scrollWidth>strip.clientWidth){
       const box=chosen.getBoundingClientRect(),wrap=strip.getBoundingClientRect();
@@ -190,8 +283,9 @@
     if(!d.rows?.length){$('#rows').innerHTML=empty('Нет строк по этому фильтру');$('#pages').innerHTML='';return;}
     let headers=review?['',d.indexed?'Товар':'Позиция в файле',d.indexed?'Карточка':'В YCLIENTS',...(stock?['Кол-во','Закупка']:['Продажа, ₽','Себест., ₽']),'Сверка','']:
        ['Товар',...(stock?['Остаток до','Приход','Расчётный остаток','Цена закупки']:['Было','Стало']),'Результат'];
-    $('#rows').innerHTML='<div class="table-wrap panel"><table class="goods '+(review?'plan':'report')+'"><thead><tr>'+
-      headers.map(t=>'<th>'+t+'</th>').join('')+'</tr></thead><tbody>'+d.rows.map(r=>review?previewRow(r):reportRow(r)).join('')+'</tbody></table></div>';
+    if(undo)headers=['Товар',review?'Сейчас':'Было',review?'После отката':'Стало',review?'Сверка':'Результат'];
+    $('#rows').innerHTML='<div class="table-wrap panel"><table class="goods '+(undo?'report undo-report':review?'plan':'report')+'"><thead><tr>'+
+      headers.map(t=>'<th>'+t+'</th>').join('')+'</tr></thead><tbody>'+d.rows.map(r=>undo?undoRow(r):review?previewRow(r):reportRow(r)).join('')+'</tbody></table></div>';
     $('#pages').innerHTML='<span>'+fmt((d.page-1)*40+1)+'–'+fmt((d.page-1)*40+d.rows.length)+' из '+fmt(d.found)+'</span>'+
       '<div class="actions">'+action('prev',icon('back'),'tiny','aria-label="Предыдущая страница" '+(d.page<=1?'disabled':''))+'<span>'+d.page+' / '+d.pages+'</span>'+action('next',icon('right'),'tiny','aria-label="Следующая страница" '+(d.page>=d.pages?'disabled':''))+'</div>';
   }
@@ -613,7 +707,7 @@
     dlg.innerHTML=dialogTitle(stock?'Подтвердите приёмку':'Подтвердите обновление')+
       '<div class="preflight">'+row('Филиал',E(root.dataset.branch))+(stock?row('Склад',E(d.warehouse_name))+row('Накладная',E(d.invoice))+row('Новых карточек',fmt(create)):'')+
       (!stock?row('Обновить',E(fieldLabel())):'')+(d.pricing.source?row(stock?'Цена новых карточек':'Цена продажи',E(d.pricing_label)):'')+row('Выбрано позиций',fmt(d.selected))+row('Будет пропущено',fmt(excluded))+(stock?row('Сумма приёмки',receiptSum()):'')+(normalized()?row('Резерв токенов AI',fmt(d.charge)):'')+'</div>'+
-      '<p>'+(stock?'В YCLIENTS будет создан документ прихода.'+(create?' Сначала создадим новые карточки. Они сохранятся, даже если приход не пройдёт.':''):d.indexed?'Цена изменится во всём филиале YCLIENTS, включая другие склады.':'Updater изменит отмеченные поля в выбранных карточках YCLIENTS.')+' Автоматической отмены нет.</p>'+
+      '<p>'+(stock?'В YCLIENTS будет создан документ прихода.'+(create?' Сначала создадим новые карточки. Они сохранятся, даже если приход не пройдёт.':''):d.indexed?'Цена изменится во всём филиале YCLIENTS, включая другие склады.':'Updater изменит отмеченные поля в выбранных карточках YCLIENTS.')+' После завершения доступна проверка отката в истории.</p>'+
       '<form class="stack">'+(normalized()?'<label class="check"><input type="checkbox" name="verified" required><span>Сверил распознанные строки с оригиналом. За каждый подтверждённый товар из AI-таблицы спишется 1 токен, всего до '+fmt(d.charge)+'.</span></label>':'')+'<label class="check"><input type="checkbox" required>Я проверил филиал, товары и '+(stock?'количество. Подтверждаю приход.':'новые значения. Подтверждаю запись.')+'</label>'+errorBox+
       '<div class="actions"><button type="button" class="btn" data-close>Отмена</button><button class="btn primary">'+(stock?'Принять товары':'Обновить товары')+'</button></div></form>';
     $('form',dlg).onsubmit=e=>{
@@ -748,6 +842,9 @@
       case 'pricing':pricing();break;
       case 'fields':pickFields();break;
       case 'approve':approval();break;
+      case 'recheck':change('edit',{action:'recheck'},null,reset);break;
+      case 'issues':group=group==='error'?'':'error';page=1;query='';input.value='';load();break;
+      case 'confirm-undo':confirmUndo();break;
       case 'cancel':window.confirmAction(d.started?'Остановить после текущей операции? Подтверждённые изменения останутся в YCLIENTS.':'Отменить запуск? Данные черновика будут удалены.',()=>change('cancel',{},null,reset),d.started?'Остановить':'Отменить запуск');break;
       case 'include':case 'exclude':
         change('edit',{action:'bulk',mode:attrs.action,group,q:query});break;

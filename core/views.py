@@ -7,7 +7,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import connection, transaction
-from django.db.models import Q, Sum
+from django.db.models import OuterRef, Q, Subquery, Sum
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -24,11 +24,21 @@ def landing(request):
     return render(request, "landing.html")
 
 
+def linked_runs(user):
+    from .rollback import LINKED
+
+    children = user.runs.filter(rollback_of_id=OuterRef("pk"), state__in=LINKED)
+    return user.runs.annotate(
+        reversal_id=Subquery(children.values("pk")[:1]),
+        reversal_state=Subquery(children.values("state")[:1]),
+    )
+
+
 @login_required
 @require_GET
 def home(request, kind="price"):
     account = request.user.account
-    recent = request.user.runs.filter(kind=kind)
+    recent = linked_runs(request.user).filter(kind=kind)
     if account.active_connection_id:
         recent = recent.filter(connection_id=account.active_connection_id)
     return render(request, "upload.html", {"nav": kind, "receipt": kind == "receipt", "recent": recent[:4]})
@@ -41,7 +51,12 @@ def detail(request, job):
     return render(
         request,
         "run.html",
-        {"run": run, "nav": ("indexing" if run.indexed else run.kind) if not run.finished else "history"},
+        {
+            "run": run,
+            "nav": ("indexing" if run.indexed else run.kind)
+            if not run.finished and run.kind != "rollback"
+            else "history",
+        },
     )
 
 
@@ -69,7 +84,7 @@ def paginate(request, rows, n=25):
 @require_GET
 def history(request):
     params = request.GET
-    qs = period(request.user.runs.all(), params)
+    qs = period(linked_runs(request.user), params)
     if params.get("kind") in Run.Kind.values:
         qs = qs.filter(kind=params["kind"])
     if params.get("status") in Run.State.values:

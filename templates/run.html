@@ -1,15 +1,16 @@
 {% extends "base.html" %}{% load ui static %}
-{% block title %}{% if run.indexed %}Индексация цен{% elif run.kind == 'price' %}Обновление товаров{% else %}{{run.get_kind_display}}{% endif %} · {{run.filename}}{% endblock %}
+{% block title %}{% if run.kind == 'rollback' %}{% if run.document %}Откат приёмки{% else %}Откат обновления{% endif %}{% elif run.indexed %}Индексация цен{% elif run.kind == 'price' %}Обновление товаров{% else %}{{run.get_kind_display}}{% endif %} · {{run.filename}}{% endblock %}
 {% block head %}<script defer src="{% static 'run.js' %}"></script>{% endblock %}
 {% block content %}
 {% include "scanner.html" %}
 <div id="job" data-job="{{run.pk}}" data-branch="{{run.branch}}" data-kind="{{run.kind}}">
   <a href="/app/history/" class="muted link">{% icon 'back' 16 %} История запусков</a>
   <div class="page-head run-title">
-    <div><h1>{% if run.indexed %}Индексация цен{% elif run.kind == 'price' %}Обновление товаров{% else %}{{run.get_kind_display}}{% endif %}</h1>
+    <div><h1>{% if run.kind == 'rollback' %}{% if run.document %}Откат приёмки{% else %}Откат обновления{% endif %}{% elif run.indexed %}Индексация цен{% elif run.kind == 'price' %}Обновление товаров{% else %}{{run.get_kind_display}}{% endif %}</h1>
     <div class="row-sub"><span>{% icon 'file' 16 %}{{run.filename}}</span><span>{% icon 'branch' 16 %}{{run.branch}}</span><span>{{run.created|date:"d.m.Y · H:i"}} МСК</span><span>№ {{run.pk|stringformat:"s"|slice:":8"}}</span></div></div>
     <div class="actions" id="head-actions"></div>
   </div>
+  {% if run.kind == "rollback" and run.rollback_of_id %}<a class="original-link" href="{% url 'run' run.rollback_of_id %}">{% icon "history" 16 %}Исходная операция № {{run.rollback_of_id|stringformat:"s"|slice:":8"}}{% icon "right" 14 %}</a>{% endif %}
   <div id="run-error" role="alert" hidden class="notice error"></div>
   <div id="run-main"><div class="empty panel"><div class="spinner"></div><h2>Открываем запуск</h2><noscript>Для просмотра включите JavaScript.</noscript></div></div>
   <div id="archive-panel" class="panel archive-panel" hidden>

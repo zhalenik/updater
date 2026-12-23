@@ -213,6 +213,22 @@ class PriceIndex(Flow):
         self.assertEqual(len(self.api.writes), 2)
         self.assertEqual(self.api.raw[1]["actual_cost"], 810)
 
+    def test_reverse_whole_index_without_recalculating_the_percentage(self):
+        self.setup_snapshot()
+        self.assertEqual(self.submit().status_code, 201)
+        run = self.cycle()
+        self.launch(run)
+        original = self.cycle()
+        self.assertEqual(original.state, "done")
+        self.post(original, "rollback", 201)
+        check = self.cycle()
+        self.assertEqual(self.status(check)["selected"], 2)
+        self.launch(check, rollback_of=str(original.pk))
+        undone = self.cycle()
+        self.assertEqual(undone.state, "done", undone.message)
+        self.assertEqual([self.api.raw[k]["cost"] for k in (1, 2)], ["1390", "1850"])
+        self.assertEqual([self.api.raw[k]["actual_cost"] for k in (1, 2)], [810, 1200])
+
     def test_index_by_cost_and_stale_price(self):
         self.setup_snapshot()
         self.assertEqual(

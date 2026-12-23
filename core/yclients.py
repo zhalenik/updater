@@ -179,7 +179,23 @@ def allowed(permissions, action, warehouse=None):
             or str(warehouse) in {str(i) for i in permissions.get("storages_ids", [])}
         )
     if action in (*IDENTITY, *EXTRA_FIELDS):
-        return permissions.get("storages_goods_update_access") is True
+        field = "title" if action in IDENTITY else "comment" if action == "comment" else "critical_balance"
+        return (
+            permissions.get("storages_goods_update_access") is True
+            and permissions.get(f"storages_goods_{field}_edit_access") is True
+        )
+    if action == "undo_receipt":
+        return (
+            bool(warehouse)
+            and allowed(permissions, "read", warehouse)
+            and permissions.get("storages_transactions_access") is True
+            and permissions.get("storages_delete_transactions_access") is True
+        )
+    if action == "undo_creation":
+        return (
+            not permissions.get("storages_limited_access")
+            and permissions.get("storages_goods_delete_access") is True
+        )
     if action in ("retail", "buy"):
         prop = "selling" if action == "retail" else "cost"
         return bool(
@@ -257,6 +273,9 @@ class API:
                 retry = resp.headers.get("Retry-After", "")
                 time.sleep(min(10, int(retry)) if re.fullmatch(r"\d{1,4}", retry) else 2**attempt)
                 continue
+            if method == "DELETE" and write and code in (202, 204):
+                # This is only an acknowledgement. The worker must independently verify removal.
+                return None, {}
             if code not in (200, 201):
                 unknown = write and code not in (400, 401, 403, 404, 409, 422, 429)
                 msg = (
@@ -386,6 +405,13 @@ class API:
         return raw
 
     def update_prices(self, raw, changes):
+        self._save_card(raw, changes, restoring=False)
+
+    def restore_card(self, raw, changes):
+        # Only a verified server-side protocol may restore a previously empty text field.
+        self._save_card(raw, changes, restoring=True)
+
+    def _save_card(self, raw, changes, *, restoring):
         g = item(raw, self.company)
         if not changes or not set(changes) <= set(EDITABLE):
             raise YCError("Нет полей для изменения.")
@@ -418,7 +444,9 @@ class API:
             target = {"retail": "cost", "buy": "actual_cost", "sku": "article"}.get(field, field)
             if field in ("retail", "buy", "critical_amount", "desired_amount"):
                 body[target] = float(Decimal(v))
-            elif isinstance(v, str) and v.strip():
+            elif isinstance(v, str) and (
+                v.strip() or (restoring and field in ("sku", "barcode", "comment") and v == "")
+            ):
                 body[target] = v
             else:
                 raise YCError("Пустое значение поля карточки.")
@@ -446,11 +474,57 @@ class API:
             raise YCError(UNKNOWN, unknown=True)
         return pk
 
-    def transactions(self, document):
+    def storage_document(self, document):
+        doc, _ = self.call("GET", V1 + f"storage_operations/documents/{self.company}/{positive(document)}")
+        if not isinstance(doc, dict):
+            raise YCError(BAD_DATA)
+        return doc
+
+    def finances(self, document):
+        rows, meta = self.call(
+            "GET", V1 + f"storage_operations/documents/finance_transactions/{positive(document)}"
+        )
+        if (
+            not isinstance(rows, list)
+            or not isinstance(meta, dict)
+            or str(meta.get("count", len(rows))) != str(len(rows))
+        ):
+            raise YCError(BAD_DATA)
+        return rows
+
+    def movements(self, since, page):
         rows, _ = self.call(
+            "GET",
+            V1 + f"storages/transactions/{self.company}",
+            params={
+                "count": 100,
+                "page": positive(page),
+                "changed_after": since.isoformat(timespec="seconds"),
+            },
+        )
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise YCError(BAD_DATA)
+        return rows
+
+    def remove_receipt(self, document):
+        self.call(
+            "DELETE", V1 + f"storage_operations/documents/{self.company}/{positive(document)}", write=True
+        )
+
+    def remove_created_good(self, good):
+        self.call("DELETE", V1 + f"goods/{self.company}/{positive(good)}", write=True)
+
+    def transactions(self, document):
+        rows, meta = self.call(
             "GET", V1 + f"storage_operations/documents/goods_transactions/{positive(document)}"
         )
-        return rows if isinstance(rows, list) else []
+        if (
+            not isinstance(rows, list)
+            or not isinstance(meta, dict)
+            or str(meta.get("count", len(rows))) != str(len(rows))
+        ):
+            raise YCError(BAD_DATA)
+        return rows
 
     def receive(self, warehouse, invoice, lines, reference):
         transactions = []

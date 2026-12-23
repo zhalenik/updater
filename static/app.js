@@ -11,6 +11,26 @@
     toastTimer=setTimeout(()=>{node.hidden=true;},4200);
   }
   window.notify=notify;
+  document.addEventListener('click',async e=>{
+    const button=e.target.closest('button[data-undo]');
+    if(!button||button.disabled)return;
+    const pk=button.dataset.undo,revision=Number(button.dataset.revision);
+    if(!/^[a-f0-9-]{36}$/.test(pk)||!Number.isInteger(revision))return;
+    const original=button.innerHTML;
+    button.disabled=true;
+    button.setAttribute('aria-busy','true');
+    button.textContent='Сверяем…';
+    try{
+      const response=await fetch('/api/runs/'+pk+'/rollback/',{method:'POST',credentials:'same-origin',
+        headers:{'Content-Type':'application/json','X-CSRFToken':$('[name=csrfmiddlewaretoken]').value},
+        body:JSON.stringify({revision})});
+      if(response.status===401){location.assign('/login/');return;}
+      const data=await response.json();
+      if(response.ok&&/^\/app\/runs\/[a-f0-9-]{36}\/$/.test(data.url))location.assign(data.url);
+      else notify(data.error||'Перезагрузите страницу для повторной сверки.');
+    }catch{notify('Не удалось начать проверку. Обновите историю запусков.');}
+    finally{button.disabled=false;button.removeAttribute('aria-busy');button.innerHTML=original;}
+  });
   const closeMenu=() => {
     document.body.classList.remove('menu-open');
     if ($('#shade')) $('#shade').hidden=true;

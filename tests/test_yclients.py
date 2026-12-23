@@ -65,6 +65,32 @@ class APIContracts(Offline):
         with self.assertRaises(YCError):
             item(self.good, COMPANY + 1)
 
+    def test_rollback_allows_previous_empty_code_and_zero_without_opening_normal_edits(self):
+        self.http.request.return_value = success({})
+        with self.assertRaises(YCError):
+            self.api.update_prices(self.good, {"sku": ""})
+        self.assertFalse(self.http.request.called)
+        self.api.restore_card(self.good, {"sku": "", "barcode": "", "comment": "", "retail": "0"})
+        sent = self.http.request.call_args.kwargs["json"]
+        self.assertEqual([sent[k] for k in ("article", "barcode", "comment", "cost")], ["", "", "", 0])
+        with self.assertRaises(YCError):
+            self.api.restore_card(self.good, {"title": ""})
+        with self.assertRaises(YCError):
+            self.api.restore_card(self.good, {"is_goods_mark_enabled": "1"})
+        self.assertEqual(self.http.request.call_count, 1)
+
+    def test_granular_permissions_are_respected(self):
+        for name, scope in [
+            ("sku", "title"),
+            ("barcode", "title"),
+            ("title", "title"),
+            ("comment", "comment"),
+            ("desired_amount", "critical_balance"),
+            ("critical_amount", "critical_balance"),
+        ]:
+            self.assertTrue(allowed(PERMS, name))
+            self.assertFalse(allowed({**PERMS, f"storages_goods_{scope}_edit_access": False}, name))
+
     def test_update_preserves_fields_and_skips_metadata(self):
         self.http.request.return_value = success({})
         self.good.update(

@@ -237,6 +237,9 @@ def apply_prices(run, api, perms, lines):
             if perms.get("storages_goods_prime_cost_view_access") is not True:
                 before["buy"] = ""
             verify_card(line, before, "price")
+            from .rollback import remember
+
+            remember(line, raw)
             write_line(line, "inflight", "Отправляем изменения")
             api.update_prices(raw, line.after)
             try:
@@ -390,6 +393,7 @@ def receive(run, api, perms, lines):
         line.changed = timezone.now()
         line.observed = {
             "received": line.after["qty"],
+            "card": review.snapshot(idx.items[line.good]) if line.created_good else {},
             "retail": idx.items[line.good].get("retail"),
             "sku": idx.items[line.good].get("sku"),
             "barcode": idx.items[line.good].get("barcode"),
@@ -409,7 +413,12 @@ def execute(run):
     try:
         guard(run)
         if run.state == "reading":
-            read_draft(run)
+            if run.kind == "rollback":
+                from .rollback import prepare
+
+                prepare(run)
+            else:
+                read_draft(run)
             return
         api = connector(run)
         perms = api.permissions()
@@ -420,8 +429,14 @@ def execute(run):
             raise UserError("Состав запуска изменился. Повторите проверку.")
         if run.kind == "price":
             apply_prices(run, api, perms, lines)
-        else:
+        elif run.kind == "receipt":
             receive(run, api, perms, lines)
+        elif run.kind == "rollback":
+            from .rollback import execute as reverse
+
+            reverse(run, api, perms, lines)
+        else:
+            raise UserError("Неизвестный тип операции.")
     except Stopped:
         finish(run, "cancelled", "Запуск остановлен. Уже подтверждённые операции сохранены.")
     except UserError as exc:
@@ -437,7 +452,7 @@ def clean():
     from django.conf import settings
     from django.contrib.sessions.models import Session
 
-    from .models import Challenge, Limit, MarketIntent, PrintCatalog
+    from .models import AIRequest, Challenge, Limit, MarketIntent, PrintCatalog
 
     now = timezone.now()
     for r in Run.objects.filter(state__in=["preparing", "review"], expires__lte=now)[:50]:
@@ -466,6 +481,17 @@ def clean():
 
     purge(now)
     cutoff = now - timedelta(days=settings.HISTORY_DAYS)
-    for old in Run.objects.filter(finished__lt=cutoff, original__isnull=True)[:25]:
-        old.delete()
+    AIRequest.objects.filter(state="reserved", created__lt=now - timedelta(minutes=15)).update(
+        state="unknown"
+    )
+    AIRequest.objects.filter(created__lt=min(cutoff, now - timedelta(days=32))).delete()
+    from .rollback import OPEN
+
+    for old in Run.objects.filter(finished__lt=cutoff, original__isnull=True).exclude(
+        rollbacks__state__in=OPEN
+    )[:25]:
+        with transaction.atomic():
+            locked = Run.objects.select_for_update().filter(pk=old.pk).first()
+            if locked and not locked.rollbacks.filter(state__in=OPEN).exists():
+                locked.delete()
     Event.objects.filter(created__lt=cutoff).delete()

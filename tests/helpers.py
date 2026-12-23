@@ -1,22 +1,30 @@
 from copy import deepcopy
+from decimal import Decimal
 from io import BytesIO
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from openpyxl import Workbook
 
 from core import jobs
 from core.models import Account, Connection, Run
 from core.security import seal
-from core.yclients import item
+from core.yclients import YCError, item, transaction_cost
 
 PERMS = {
     k: True
     for k in (
         "storages_access",
         "storages_goods_update_access",
+        "storages_goods_title_edit_access",
+        "storages_goods_critical_balance_edit_access",
+        "storages_goods_comment_edit_access",
+        "storages_transactions_access",
+        "storages_delete_transactions_access",
+        "storages_goods_delete_access",
         "storages_goods_selling_price_edit_access",
         "storages_goods_cost_price_edit_access",
         "storages_goods_prime_cost_view_access",
@@ -110,6 +118,9 @@ class DemoCatalog:
         for field, val in changes.items():
             self.raw[pk][{"retail": "cost", "buy": "actual_cost", "sku": "article"}.get(field, field)] = val
 
+    def restore_card(self, raw, changes):
+        self.update_prices(raw, changes)
+
     def create(self, fields, price):
         pk = max(self.raw, default=0) + 1
         self.raw[pk] = product(
@@ -140,6 +151,86 @@ class DemoCatalog:
 
     def transactions(self, document):
         return self.receipts[-1][2]
+
+
+class ReceiptCatalog(DemoCatalog):
+    """Stateful, isolated storage API used only by the test suite."""
+
+    def __init__(self):
+        super().__init__()
+        self.doc = None
+        self.payments = []
+        self.activity = []
+        self.deletions = []
+        self.deleted = set()
+
+    def create(self, fields, price):
+        pk = super().create(fields, price)
+        self.raw[pk]["actual_amounts"] = [{"storage_id": 10, "amount": 0}, {"storage_id": 11, "amount": 0}]
+        return pk
+
+    def read(self, pk):
+        if pk in self.deleted:
+            raise YCError("Не найден", 404)
+        return super().read(pk)
+
+    def receive(self, warehouse, invoice, lines, reference):
+        doc, txs = super().receive(warehouse, invoice, lines, reference)
+        self.doc = {
+            "id": doc,
+            "company_id": COMPANY,
+            "type_id": 3,
+            "storage_id": warehouse,
+            "comment": f"Приёмка {invoice} · Updater {reference}",
+        }
+        self.activity = []
+        for i, (tx, line) in enumerate(zip(txs, lines, strict=True)):
+            tx.update(id=i + 21, discount=0, cost=str(transaction_cost(line.after)), operation_unit_type=1)
+            position = next(
+                w for w in self.raw[line.good]["actual_amounts"] if w["storage_id"] == warehouse
+            )
+            position["amount"] = str(Decimal(str(position["amount"])) + Decimal(line.after["qty"]))
+            self.activity.append(
+                {
+                    "id": i + 21,
+                    "good": {"id": line.good},
+                    "document_id": doc,
+                    "create_date": timezone.now().isoformat(),
+                    "last_change_date": timezone.now().isoformat(),
+                }
+            )
+        return doc, txs
+
+    def storage_document(self, document):
+        if not self.doc or str(self.doc["id"]) != document:
+            raise YCError("Не найден", 404)
+        return deepcopy(self.doc)
+
+    def transactions(self, document):
+        return super().transactions(document) if self.doc else []
+
+    def finances(self, document):
+        return deepcopy(self.payments)
+
+    def movements(self, since, page):
+        return deepcopy(self.activity[(page - 1) * 100 : page * 100])
+
+    def remove_receipt(self, document):
+        assert self.doc and self.doc["id"] == document
+        self.deletions.append(("doc", document))
+        for t in self.transactions(document):
+            position = next(
+                w for w in self.raw[t["good_id"]]["actual_amounts"] if w["storage_id"] == t["storage_id"]
+            )
+            position["amount"] = str(Decimal(position["amount"]) - Decimal(t["amount"]))
+        self.doc = None
+        self.activity = []
+
+    def remove_created_good(self, good):
+        assert good > 2 and all(Decimal(str(w["amount"])) == 0 for w in self.raw[good]["actual_amounts"])
+        self.deletions.append(("good", good))
+        self.deleted.add(good)
+        self.raw.pop(good)
 
 
 def user(phone=USER, admin=False):

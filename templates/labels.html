@@ -8,7 +8,7 @@
 {% endblock %}
 {% block content %}
 {% include "scanner.html" %}
-<div id="labels" data-limit="{{limit|stringformat:'d'}}" data-branch="{{catalog_branch.pk|default:''}}" data-title="{{print_branch}}" data-source="{% if run %}{{run.kind}}{% else %}catalog{% endif %}">
+<div id="labels" data-limit="{{limit|stringformat:'d'}}" data-branch="{{catalog_branch.pk|default:''}}" data-title="{{print_branch}}" data-source="{% if run.kind == 'rollback' %}price{% elif run %}{{run.kind}}{% else %}catalog{% endif %}">
 {% if run %}<a class="muted link" href="{% url 'run' run.pk %}">{% icon 'back' 16 %} К протоколу</a>{% endif %}
 <div class="page-head run-title"><div><h1>Ценники</h1>
 <div class="row-sub">{% if run %}<span>{% icon 'branch' 16 %}{{run.branch}}</span><span>{% icon 'file' 16 %}{{run.filename}}</span><span>{{run.finished|date:"d.m.Y · H:i"}} МСК</span>{% else %}<span>Выберите товары из каталога или откройте завершённую операцию.</span>{% endif %}</div></div>
@@ -53,7 +53,7 @@
     {% else %}<div><small>Склад приёмки</small><b>{{run.warehouse_name}}</b></div>{% endif %}
     <label id="category-wrap">Категория<select id="label-category"><option value="">Все категории</option></select></label>
     </div>
-    {% if run.kind == 'price' %}<label class="check" id="extra-choice"><input type="checkbox" id="extra">Включить товары без изменения цены продажи</label>{% endif %}
+    {% if run and run.kind != 'receipt' %}<label class="check" id="extra-choice"><input type="checkbox" id="extra">Включить товары без изменения цены продажи</label>{% endif %}
     <div class="label-controls"><div class="search scan-search">{% icon 'search' 16 %}<input id="label-search" type="search" aria-label="Найти товар" placeholder="Товар, артикул, штрихкод">{% include "scan_button.html" %}</div>
       <label class="check"><input type="checkbox" id="only-selected">Выбранные</label>
     </div>
