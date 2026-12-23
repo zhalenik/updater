@@ -10,7 +10,7 @@ from django.utils import timezone
 from catalog.matching import IDENTITY, Index
 from catalog.numbers import key
 
-from . import review
+from . import products, review
 from .models import Account, Connection, Draft, Event, Heartbeat, Line, Run
 from .security import UserError, audit, seal, unseal
 from .yclients import API, UNKNOWN, YCError, allowed, amount, blocked, item
@@ -141,6 +141,11 @@ def read_draft(run):
         ref = review.reference(
             api, book, run.kind, lambda n: touch(run, f"Получено товаров из YCLIENTS — {n}")
         )
+        if run.indexed:
+            from .indexing import materialize
+
+            book = materialize(book, ref)
+            draft.workbook = seal(book, f"book:{run.pk}")
         run.selection = review.default_selection(ref)
         draft.reference = seal(ref, f"catalog:{run.pk}")
     touch(run, "Сопоставляем строки, проверяем цены и дубли")
@@ -152,7 +157,7 @@ def read_draft(run):
             raise Stopped()
         current.lines.all().delete()
         Line.objects.bulk_create(lines, batch_size=250)
-        draft.save(update_fields=["reference"])
+        draft.save(update_fields=["reference", "workbook"] if run.indexed else ["reference"])
         current.stats = review.stats(current)
         current.selection = run.selection
         current.storages = ref["warehouses"]
@@ -161,7 +166,11 @@ def read_draft(run):
         current.total = len(lines)
         current.revision += 1
         current.updated = timezone.now()
-        current.message = "Проверьте соответствие столбцов." if not lines else "Файл обработан"
+        current.message = (
+            "Проверьте соответствие столбцов."
+            if not lines
+            else ("Каталог проверен" if run.indexed else "Файл обработан")
+        )
         current.save()
         audit(
             "run.review",
@@ -187,19 +196,25 @@ def verify_card(line, g, kind):
     fields = ["id", "title", "sku", "barcode", "unit_id", "service_unit_id", "category_id", "ratio"]
     if kind == "price":
         fields.extend(["buy", "retail", "modified"])
+        fields.extend(k for k in products.ATTRS if k in line.after and k not in fields)
     if any(line.before.get(k) != g.get(k) for k in fields):
-        raise UserError("Карточка изменилась после сверки. Загрузите файл заново.")
+        raise UserError("Карточка изменилась после сверки. Повторите сверку заново.")
 
 
 def apply_prices(run, api, perms, lines):
     for line in lines:
+        products.validate_changes(run, line)
+    products.protect_catalog(api, lines, lambda n: touch(run, f"Контроль кодов и названий · {n} товаров"))
+    for line in lines:
         guard(run)
-        touch(run, f"Обновляем цены · строка {line.row}")
+        touch(run, f"Обновляем карточку · строка {line.row}")
         try:
             if not all(allowed(perms, f) for f in line.after):
-                raise UserError("Недостаточно прав для изменения выбранных цен.")
+                raise UserError("Недостаточно прав для изменения выбранных полей.")
             raw = api.read(line.good)
             before = item(raw, run.company)
+            if perms.get("storages_goods_prime_cost_view_access") is not True:
+                before["buy"] = ""
             verify_card(line, before, "price")
             write_line(line, "inflight", "Отправляем изменения")
             api.update_prices(raw, line.after)
@@ -207,16 +222,17 @@ def apply_prices(run, api, perms, lines):
                 fresh = item(api.read(line.good), run.company)
             except (UserError, Stopped) as exc:
                 raise YCError(UNKNOWN, unknown=True) from exc
+            if perms.get("storages_goods_prime_cost_view_access") is not True:
+                fresh["buy"] = ""
             line.observed = review.snapshot(fresh)
             line.observed["stock"] = {
                 str(s["id"]): fresh.get("stock", {}).get(str(s["id"]))
                 for s in run.storages
                 if allowed(perms, "read", s["id"])
             }
-            if any(fresh[k] != line.after.get(k, before[k]) for k in ("retail", "buy")) or any(
-                fresh[k] != before[k]
-                for k in ("title", "sku", "barcode", "unit_id", "service_unit_id", "category_id")
-            ):
+            if any(
+                fresh[k] != line.after.get(k, before[k]) for k in ("retail", "buy", *products.ATTRS)
+            ) or any(fresh[k] != before[k] for k in ("unit_id", "service_unit_id", "category_id", "ratio")):
                 raise YCError(
                     "Результат отличается от ожидаемого. Проверьте карточку в YCLIENTS.", unknown=True
                 )
@@ -241,7 +257,7 @@ def apply_prices(run, api, perms, lines):
             "Часть товаров не обновлена. Причины указаны в протоколе.",
         )
     else:
-        finish(run, "done", "Цены обновлены и проверены в YCLIENTS.")
+        finish(run, "done", "Изменения записаны и проверены в YCLIENTS.")
 
 
 def verify_transactions(run, lines, rows):

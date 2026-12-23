@@ -1,8 +1,8 @@
 {% extends "base.html" %}{% load ui %}
-{% block title %}{% if receipt %}Приёмка{% else %}Обновление цен{% endif %}{% endblock %}
+{% block title %}{% if receipt %}Приёмка{% else %}Обновление товаров{% endif %}{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>{% if receipt %}Приёмка на склад{% else %}Обновление цен{% endif %}</h1>
-<p>{% if receipt %}Загрузите накладную, сверьте товары и выберите склад для прихода.{% else %}Сверьте прайс поставщика с товарами выбранного филиала.{% endif %}</p></div>
+<div class="page-head"><div><h1>{% if receipt %}Приёмка на склад{% else %}Обновление товаров{% endif %}</h1>
+<p>{% if receipt %}Загрузите накладную, сверьте товары и выберите склад для прихода.{% else %}Загрузите прайс и выберите, какие поля обновлять в YCLIENTS.{% endif %}</p></div>
 <a class="btn" href="/example/{{nav}}/">{% icon "download" 17 %}Пример XLSX</a></div>
 <div class="import-grid">
   <section class="panel upload-panel">
@@ -31,7 +31,7 @@
   <aside class="panel guide">
     <h2>{% if receipt %}Что нужно в накладной{% else %}Что нужно в прайсе{% endif %}</h2>
     <div class="guide-item">{% icon 'barcode' 21 %}<div><b>Признаки товара</b><p>Штрихкод, артикул или название. Лучше сразу несколько.</p></div></div>
-    <div class="guide-item">{% icon 'price' 21 %}<div><b>{% if receipt %}Количество и цена{% else %}Хотя бы одна цена{% endif %}</b><p>{% if receipt %}Количество в единицах продажи и цена закупки за единицу.{% else %}Цена продажи, себестоимость или обе. Пустые и нулевые значения пропустим.{% endif %}</p></div></div>
+    <div class="guide-item">{% icon 'price' 21 %}<div><b>{% if receipt %}Количество и цена{% else %}Что можно обновить{% endif %}</b><p>{% if receipt %}Количество в единицах продажи и цена закупки за единицу.{% else %}Цены, названия, коды, комментарии и пороги остатков. По умолчанию меняются только цены.{% endif %}</p></div></div>
     <div class="guide-item">{% icon 'tune' 21 %}<div><b>Проверка столбцов</b><p>Подберём их автоматически. Если ошибёмся, вы сможете изменить выбор.</p></div></div>
   </aside>
 </div>

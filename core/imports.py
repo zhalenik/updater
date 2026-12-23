@@ -16,9 +16,10 @@ from django.views.decorators.http import require_GET, require_POST
 
 from catalog import pricing
 from catalog.limits import MAX_BYTES, MAX_OUTPUT, InvalidWorkbook
+from catalog.matching import LABELS, PRICES
 from catalog.numbers import norm
 
-from . import archive, review
+from . import archive, products, review
 from .jobs import TERMINAL, finish
 from .models import Account, Connection, Draft, Line, Run
 from .security import UserError, api, audit, digest, payload, positive, seal, take, text, unseal
@@ -160,6 +161,8 @@ def compact(r):
     return {
         "id": str(r.pk),
         "kind": r.kind,
+        "indexed": r.indexed,
+        "fields": list(products.fields(r)),
         "pricing": r.pricing,
         "pricing_label": pricing.describe(r.pricing),
         "labels": r.state in TERMINAL and r.succeeded > 0,
@@ -191,7 +194,7 @@ def compact(r):
 
 
 def goods_label(g):
-    return {k: g[k] for k in ("id", "title", "sku", "barcode", "retail", "buy", "unit", "category")}
+    return {k: g.get(k, "") for k in ("id", *products.ATTRS, "retail", "buy", "unit", "category")}
 
 
 def line_data(line, run):
@@ -211,8 +214,8 @@ def line_data(line, run):
         "after": line.after,
         "planned": line.after
         if line.method == "manual"
-        else pricing.plan(line.source, run.kind, run.pricing)[0]
-        if run.pricing and run.state == "review"
+        else products.plan(run, line.source)[0]
+        if (run.pricing or run.write_fields) and run.state == "review"
         else {},
         "observed": line.observed,
         "new": line.new_item,
@@ -224,6 +227,8 @@ def line_data(line, run):
 def filtered(r, args):
     qs = r.lines.all()
     group = args.get("group", "")
+    if not group and r.state == "review" and r.pricing.get("only_up"):
+        qs = qs.exclude(group="filtered")
     if group in review.GROUPS:
         qs = qs.filter(group=group)
     elif group == "attention":
@@ -345,13 +350,33 @@ def advance(r):
 def validate_basis(selection, rule):
     if not rule:
         return
-    calculated = rule["source"] != "file"
-    if not calculated and rule["adjust"] == "none" and rule["update_buy"]:
+    calculated = rule["source"] in ("markup", "margin")
+    if not calculated and rule["adjust"] == "none" and rule["update_buy"] and not rule.get("only_up"):
         return
     field = "buy" if calculated else "retail"
     if any(field not in spec["mapping"] for spec in selection.values()):
         label = "закупочной цены" if calculated else "цены продажи"
         raise UserError(f"Для этого правила укажите столбец {label} на каждом выбранном листе.")
+
+
+def configure_fields(run, raw):
+    if run.kind != "price" or run.indexed:
+        raise UserError("Для этой операции состав полей задан.")
+    write = products.validate_fields(raw)
+    mapping = set().union(*(s["mapping"].keys() for s in run.selection.values()))
+    calculated = run.pricing.get("source") in ("margin", "markup")
+    for f in write:
+        if f == "retail" and calculated and "buy" in mapping:
+            continue
+        if f not in mapping and "new_" + f not in mapping:
+            raise UserError(f"Укажите столбец для поля «{LABELS[f]}» или снимите флажок.")
+    original = products.fields(run)
+    run.write_fields = write
+    if "retail" not in write:
+        run.pricing = {}
+    elif run.pricing:
+        run.pricing["update_buy"] = "buy" in write
+    return tuple(write) != original
 
 
 @require_POST
@@ -362,13 +387,23 @@ def revise(request, job):
     run = editable(request, job, data)
     action = data.get("action")
     if action == "mapping":
+        if run.indexed:
+            raise UserError("При индексации столбцы определяет каталог.")
         book = unseal(run.draft.workbook, f"book:{run.pk}")
         run.selection = review.mappings(book, data.get("sheets"), run.kind)
-        validate_basis(run.selection, run.pricing)
+        if "fields" in data:
+            configure_fields(run, data["fields"])
+        if run.kind == "receipt" or "retail" in products.fields(run):
+            validate_basis(run.selection, run.pricing)
         run.lines.all().delete()
         run.state = "preparing"
         run.message = "Собираем таблицу по выбранным столбцам"
         audit("run.mapping", run.user, "Обновлена схема столбцов.", run)
+    elif action == "fields":
+        if configure_fields(run, data.get("fields")):
+            run.state = "preparing"
+            run.message = "Сверяем выбранные поля"
+            audit("run.fields", run.user, ", ".join(LABELS[k] for k in run.write_fields), run)
     elif action in ("pricing", "sample"):
         try:
             new_rule = pricing.rule(data.get("pricing"))
@@ -376,6 +411,18 @@ def revise(request, job):
             raise UserError(str(exc)) from exc
         if run.kind == "receipt":
             new_rule["update_buy"] = True
+            new_rule.pop("only_up", None)
+        if run.indexed:
+            if new_rule["source"] == "file":
+                raise UserError("Для индексации выберите источник из каталога.")
+            if (
+                new_rule["source"] in ("markup", "margin")
+                and get_reference(run)["perms"].get("storages_goods_prime_cost_view_access") is not True
+            ):
+                raise UserError("Для этого расчёта нужен доступ к себестоимости в YCLIENTS.")
+            new_rule["update_buy"] = False
+        elif new_rule["source"] == "index":
+            raise UserError("Индексация доступна только из каталога.")
         validate_basis(run.selection, new_rule)
         if action == "sample":
             take(f"price_preview:{request.user.pk}", 180, 60)
@@ -389,9 +436,16 @@ def revise(request, job):
                 if example:
                     return JsonResponse({"row": row, "title": title, **example})
             return JsonResponse({})
+        before_fields = products.fields(run)
+        if run.kind == "price" and run.write_fields:
+            run.write_fields = (
+                ["retail"]
+                + (["buy"] if new_rule["update_buy"] else [])
+                + [k for k in before_fields if k not in PRICES]
+            )
         if new_rule == pricing.rule({}):
             new_rule = {}
-        if run.pricing != new_rule:
+        if run.pricing != new_rule or products.fields(run) != before_fields:
             run.pricing = new_rule
             run.state = "preparing"
             run.message = "Пересчитываем цены из исходных значений"
@@ -566,6 +620,7 @@ def export(request, job):
             "Комментарий",
             "Склад",
             "Документ",
+            *[s for k in products.ATTRS for s in (LABELS[k] + " до", LABELS[k] + " после")],
         ]
         for line in r.lines.iterator(chunk_size=300):
             before = line.before
@@ -592,6 +647,7 @@ def export(request, job):
                 line.note,
                 r.warehouse_name,
                 r.document,
+                *[v for k in products.ATTRS for v in (before.get(k), after.get(k))],
             ]
 
     return table_file(report(), "updater-" + str(r.pk)[:12])

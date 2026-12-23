@@ -8,8 +8,8 @@ from django.db.models import Count, Q
 
 from catalog.matching import IDENTITY, PRICES, Index, extract, guess, validate_mapping
 from catalog.numbers import key, norm, number
-from catalog.pricing import plan
 
+from . import products
 from .models import Line
 from .security import UserError, positive, text
 from .yclients import YCError, allowed, blocked, transaction_cost
@@ -22,12 +22,16 @@ GROUPS = {
     "new": "К созданию",
     "error": "Ошибки",
     "same": "Без изменений",
+    "filtered": "Без повышения",
 }
 SAFE_FIELDS = (
     "id",
     "title",
     "sku",
     "barcode",
+    "comment",
+    "critical_amount",
+    "desired_amount",
     "retail",
     "buy",
     "unit",
@@ -50,6 +54,9 @@ def snapshot(g, warehouse=None):
 def reference(api, book, kind, progress):
     perms = api.permissions()
     goods = api.catalog(progress)
+    if perms.get("storages_goods_prime_cost_view_access") is not True:
+        for g in goods:
+            g["buy"] = ""
     storages = []
     categories = {}
     units = {}
@@ -141,7 +148,7 @@ def price_changes(before, values, perms, manual=False):
     return after, list(dict.fromkeys(warnings))
 
 
-def existing(line, g, run, values, perms, manual=False):
+def existing(line, g, run, values, perms, manual=False, idx=None):
     line.title = g["title"]
     line.good = g["id"]
     line.before = snapshot(g, run.warehouse)
@@ -151,6 +158,7 @@ def existing(line, g, run, values, perms, manual=False):
         raise UserError(reason)
     if run.kind == "price":
         after, warnings = price_changes(line.before, values, perms, manual)
+        after.update(products.attributes(line.before, values, perms, idx))
     else:
         if not allowed(perms, "receipt", run.warehouse):
             raise UserError("Нет права на приход на выбранный склад.")
@@ -166,6 +174,13 @@ def prepare(run, book, ref):
     notes = list(book["notes"])
     if run.kind == "price":
         notes.append("Нулевые и пустые цены не переносятся.")
+        if run.pricing.get("only_up"):
+            notes.append("Обновим только позиции, у которых итоговая цена продажи выросла.")
+        if (
+            not any(set(spec["mapping"]) & set(PRICES) for spec in run.selection.values())
+            and not run.write_fields
+        ):
+            notes.append(products.FIELD_NOTE)
     if len(book["sheets"]) > 1:
         notes.append(
             f"Листов в книге — {len(book['sheets'])}. Для обработки выбрано — {len(run.selection)}."
@@ -182,9 +197,22 @@ def prepare(run, book, ref):
     for pos, spec in run.selection.items():
         tab = book["sheets"][int(pos)]
         before = len(lines)
-        for n, src in extract(tab, spec, run.kind):
+        raw_rows = (
+            ((n, {k: cells[i] for k, i in spec["mapping"].items()}) for n, cells in tab["rows"])
+            if run.indexed
+            else extract(tab, spec, run.kind)
+        )
+        for n, src in raw_rows:
             saved = previous.get((tab["name"], n))
             if saved and saved.method == "manual" and saved.source == src:
+                if run.kind == "price":
+                    values = saved.manual_values or saved.after
+                    saved.manual_values = values
+                    saved.after = {f: v for f, v in values.items() if f in products.fields(run)}
+                    saved.group = "matched" if saved.after else "same"
+                    saved.selected = bool(saved.after) and not saved.excluded
+                    saved.note = "Сверено вручную." if saved.after else "Включённые поля не меняются."
+                    products.filter_line(run, saved)
                 saved.seq = len(lines) + 1
                 saved.pk = None
                 lines.append(saved)
@@ -201,8 +229,13 @@ def prepare(run, book, ref):
             )
             lines.append(line)
             g, line.method, line.candidates, reason = idx.find(src)
+            if run.indexed:
+                g = idx.items.get(tab["ids"][n - 1])
+                line.method, line.candidates, reason = "catalog", [], ""
+                if not g:
+                    reason = "Товар больше не доступен в филиале."
             line.title = (src.get("title") or src.get("sku") or src.get("barcode") or "Без названия")[:250]
-            values, errors = plan(src, run.kind, run.pricing)
+            values, errors = products.plan(run, src)
             line.after = values
             if any(src.get(k, "").startswith("⚠") for k in IDENTITY):
                 errors.append("Ошибка Excel в поле товара.")
@@ -211,7 +244,7 @@ def prepare(run, book, ref):
             warnings = [reason] if reason else []
             if g:
                 try:
-                    warnings += existing(line, g, run, values, ref["perms"])
+                    warnings += existing(line, g, run, values, ref["perms"], idx=idx)
                 except UserError as exc:
                     errors.append(str(exc))
             if errors:
@@ -219,7 +252,7 @@ def prepare(run, book, ref):
                 line.note = " ".join(errors)[:400]
             elif g and not line.after and run.kind == "price":
                 line.group = "same"
-                line.note = "Цены уже актуальны."
+                line.note = "Выбранные поля уже актуальны."
             elif not g and not line.candidates:
                 line.group = "missing"
                 line.note = (
@@ -232,11 +265,19 @@ def prepare(run, book, ref):
                 line.note = " ".join(warnings)[:400]
             else:
                 line.selected = not line.excluded
+            products.filter_line(run, line)
         ignored += max(0, sum(n > spec["header"] for n, _ in tab["rows"]) - (len(lines) - before))
     if kept:
         notes.append(f"Сохранены ручные правки в строках — {kept}. Правило цен к ним не применялось.")
     dupes = Counter(line.good for line in lines if line.good)
+    duplicates = products.duplicate_targets(lines) if run.kind == "price" else set()
     for line in lines:
+        if duplicates and any(
+            (k, key(line.after[k], k)) in duplicates for k in IDENTITY if k in line.after
+        ):
+            line.selected = False
+            line.group = "check"
+            line.note = "Повтор нового названия или кода. Оставьте одну позицию."
         if line.good and dupes[line.good] > 1 and line.method != "manual":
             line.selected = False
             if line.group in {"matched", "same"}:
@@ -293,6 +334,16 @@ def edit(line, run, ref, data):
         if not value:
             raise UserError("Укажите положительные цены с точностью до копеек и количество до тысячных.")
         values[field] = value
+    if run.kind == "price":
+        for f in products.ATTRS:
+            if f in data and data.get(f) not in ("", None):
+                v = products.attribute(data[f], f)
+                if v is not None:
+                    values[f] = v
+        if not set(values).issubset(products.fields(run)):
+            raise UserError("Поле выключено для этого запуска. Измените выбор в разделе «Что обновлять».")
+        if not values:
+            raise UserError("Заполните хотя бы одно из выбранных полей.")
     if not values or run.kind == "receipt" and not {"qty", "buy"}.issubset(values):
         raise UserError(
             "Укажите количество и закупочную цену."
@@ -304,7 +355,13 @@ def edit(line, run, ref, data):
         g = next((x for x in ref["goods"] if x["id"] == pk), None)
         if not g:
             raise UserError("Товар не найден в выбранном филиале.")
-        existing(line, g, run, values, ref["perms"], manual=True)
+        if run.indexed and pk != line.good:
+            raise UserError("Индексировать можно только выбранную карточку.")
+        existing(line, g, run, values, ref["perms"], manual=True, idx=Index(ref["goods"]))
+        if run.kind == "price":
+            if run.pricing.get("only_up") and not products.raised(line.before, line.after):
+                raise UserError(products.FILTER_NOTE)
+            line.manual_values = line.after
         if line.after and run.lines.filter(good=pk, selected=True).exclude(pk=line.pk).exists():
             raise UserError(
                 "Карточка уже выбрана. Отключите повтор или объедините количество в одной строке."
@@ -357,8 +414,12 @@ def validate_launch(run, lines):
             raise UserError("За один раз можно принять до 1000 позиций. Разделите накладную.")
         if not norm(run.invoice):
             raise UserError("Укажите номер накладной для защиты от повторного прихода.")
+    if run.kind == "price" and products.duplicate_targets(lines):
+        raise UserError("Повтор нового названия или кода. Оставьте одну позицию.")
     seen = set()
     for line in lines:
+        if run.kind == "price":
+            products.validate_changes(run, line)
         if line.group not in READY or line.state != "review":
             raise UserError("Среди выбранных строк есть неподтверждённые.")
         if line.group == "matched":

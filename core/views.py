@@ -38,7 +38,11 @@ def home(request, kind="price"):
 @require_GET
 def detail(request, job):
     run = get_object_or_404(Run, user=request.user, pk=job)
-    return render(request, "run.html", {"run": run, "nav": run.kind if not run.finished else "history"})
+    return render(
+        request,
+        "run.html",
+        {"run": run, "nav": ("indexing" if run.indexed else run.kind) if not run.finished else "history"},
+    )
 
 
 def period(qs, params):

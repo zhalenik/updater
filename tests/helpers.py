@@ -108,7 +108,7 @@ class DemoCatalog:
         pk = raw["good_id"]
         self.writes.append(("update", pk, changes))
         for field, val in changes.items():
-            self.raw[pk]["cost" if field == "retail" else "actual_cost"] = val
+            self.raw[pk][{"retail": "cost", "buy": "actual_cost", "sku": "article"}.get(field, field)] = val
 
     def create(self, fields, price):
         pk = max(self.raw, default=0) + 1

@@ -11,6 +11,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from catalog.limits import MAX_GOODS
+from catalog.matching import EDITABLE, EXTRA_FIELDS, IDENTITY
 
 from .models import ApiSlot, Configuration
 from .security import UserError, positive, unseal
@@ -140,6 +141,9 @@ def item(raw, company):
         "sku": sanitized(raw.get("article"), 120),
         "barcode": sanitized(raw.get("barcode"), 128),
         "retail": amount(raw.get("cost")),
+        "comment": sanitized(raw.get("comment"), 500),
+        "critical_amount": amount(raw.get("critical_amount"), True),
+        "desired_amount": amount(raw.get("desired_amount"), True),
         "buy": amount(raw.get("actual_cost")),
         "unit": sanitized(raw.get("unit_short_title"), 32),
         "unit_id": optional_id(raw.get("unit_id") or raw.get("sale_unit_id")),
@@ -174,6 +178,8 @@ def allowed(permissions, action, warehouse=None):
             or not permissions.get("storages_limited_access")
             or str(warehouse) in {str(i) for i in permissions.get("storages_ids", [])}
         )
+    if action in (*IDENTITY, *EXTRA_FIELDS):
+        return permissions.get("storages_goods_update_access") is True
     if action in ("retail", "buy"):
         prop = "selling" if action == "retail" else "cost"
         return bool(
@@ -381,7 +387,7 @@ class API:
 
     def update_prices(self, raw, changes):
         g = item(raw, self.company)
-        if not changes or not set(changes) <= {"retail", "buy"}:
+        if not changes or not set(changes) <= set(EDITABLE):
             raise YCError("Нет полей для изменения.")
         # Do not send nulls or blindly echo provider metadata. Unit IDs are unchanged.
         body = {
@@ -409,7 +415,13 @@ class API:
         }
         body["sale_unit_id"] = g["unit_id"]
         for field, v in changes.items():
-            body["cost" if field == "retail" else "actual_cost"] = float(Decimal(v))
+            target = {"retail": "cost", "buy": "actual_cost", "sku": "article"}.get(field, field)
+            if field in ("retail", "buy", "critical_amount", "desired_amount"):
+                body[target] = float(Decimal(v))
+            elif isinstance(v, str) and v.strip():
+                body[target] = v
+            else:
+                raise YCError("Пустое значение поля карточки.")
         self.call("PUT", V1 + f"goods/{self.company}/{g['id']}", body=body, write=True)
 
     def create(self, fields, price):

@@ -202,5 +202,7 @@ def choose_branch(request):
     Account.objects.filter(user=request.user).update(active_connection=conn)
     audit("branch.selected", request.user, f"Филиал {conn.company}.")
     return redirect(
-        {"receipt": "receipt", "labels": "catalog_labels"}.get(request.POST.get("next"), "home")
+        {"receipt": "receipt", "labels": "catalog_labels", "indexing": "indexing"}.get(
+            request.POST.get("next"), "home"
+        )
     )

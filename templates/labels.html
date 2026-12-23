@@ -52,7 +52,7 @@
     {% else %}<div><small>Склад приёмки</small><b>{{run.warehouse_name}}</b></div>{% endif %}
     <label id="category-wrap">Категория<select id="label-category"><option value="">Все категории</option></select></label>
     </div>
-    {% if run.kind == 'price' %}<label class="check" id="extra-choice"><input type="checkbox" id="extra">Включить товары, у которых изменилась только себестоимость</label>{% endif %}
+    {% if run.kind == 'price' %}<label class="check" id="extra-choice"><input type="checkbox" id="extra">Включить товары без изменения цены продажи</label>{% endif %}
     <div class="label-controls"><label class="search">{% icon 'search' 16 %}<input id="label-search" type="search" aria-label="Найти товар" placeholder="Товар, артикул, штрихкод"></label>
       <label class="check"><input type="checkbox" id="only-selected">Выбранные</label>
     </div>

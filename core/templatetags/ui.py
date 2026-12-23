@@ -46,6 +46,8 @@ def status(value):
         "labels.export": "Экспорт ценников",
         "labels.save": "Шаблон сохранён",
         "labels.delete": "Шаблон удалён",
+        "run.index": "Индексация цен",
+        "run.fields": "Выбор полей обновления",
         "run.pricing": "Расчёт цены продажи",
         "billing.simulated": "Продление",
         "branch.selected": "Выбор филиала",

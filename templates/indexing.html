@@ -1,0 +1,49 @@
+{% extends "base.html" %}{% load static ui %}
+{% block title %}Индексация цен{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'print.css' %}"><script defer src="{% static 'picker.js' %}"></script><script defer src="{% static 'indexing.js' %}"></script>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Индексация цен</h1><p>Соберите товары из каталога, задайте правило и проверьте результат.</p></div></div>
+{% if not catalog_branch %}
+<div class="panel empty"><div class="tile">{% icon 'branch' 24 %}</div><h2>Подключите филиал</h2><p>Для расчёта нужны товары из каталога YCLIENTS.</p><a class="btn primary" href="/app/connections/">Подключить YCLIENTS</a></div>
+{% elif not account.allowed %}
+<div class="panel empty"><h2>Подписка закончилась</h2><p>Для загрузки каталога продлите доступ.</p><a class="btn primary" href="/app/billing/">К подписке</a></div>
+{% else %}
+<div id="indexing" data-branch="{{catalog_branch.id}}" data-limit="{{limit|stringformat:'d'}}">
+ {% include "catalog_status.html" %}
+ <div id="catalog-area" class="label-layout" hidden>
+  <section class="label-main">
+    <div class="stock-choices">
+      <label>В наличии на складе<select id="index-stores"></select></label>
+      <label>Категория<select id="index-category"></select></label>
+    </div>
+    <div class="label-controls">
+      <label class="search">{% icon 'search' 16 %}<input type="search" id="index-search" aria-label="Найти товар" placeholder="Товар, артикул, штрихкод"></label>
+      <label class="check"><input type="checkbox" id="index-only">Только в списке</label>
+    </div>
+    <div class="label-controls mini"><small id="index-status" role="status"></small><div class="actions">
+      <button class="plain" id="index-add" type="button">{% icon 'plus' 16 %}Добавить найденные</button>
+      <button class="plain" id="index-remove" type="button">Убрать найденные</button>
+    </div></div>
+    <div class="panel label-table" id="index-items"></div>
+    <div class="pager" id="index-pager"></div>
+  </section>
+  <form class="label-options panel" id="index-rule">{% csrf_token %}
+    <div class="pair"><span>В списке</span><b id="index-count" aria-live="polite">0</b></div>
+    <div class="actions"><button type="button" class="link" id="index-see">Показать список</button><button type="button" class="plain danger" id="index-clear">Очистить</button></div>
+    <label>Расчёт цены продажи<select name="source"><option value="index">Изменить текущую цену на %</option><option value="markup">Наценка на себестоимость</option><option value="margin">Маржа в цене продажи</option></select></label>
+    <label>Процент, %<input type="text" name="percent" maxlength="11" inputmode="text" placeholder="Например, 7 или −5" required></label>
+    <small id="index-formula"></small>
+    <label>Оформление цены<select name="adjust"><option value="none">Без округления до целых</option><option value="round">Округлить до шага</option><option value="pretty">Красивая цена</option></select></label>
+    <div class="field-grid" id="index-round" hidden>
+      <label><span>Шаг, ₽</span><select name="step"></select></label>
+      <label>Направление<select name="direction"><option value="near">Ближайшее</option><option value="up">Вверх</option></select></label>
+    </div>
+    <label class="check"><input type="checkbox" name="only_up">Обновлять только при повышении цены продажи</label>
+    <div class="notice warn" hidden role="alert"></div>
+    <button class="btn primary large" type="submit" disabled>Рассчитать и проверить {% icon 'right' 18 %}</button>
+    <small>Склад ограничивает список по наличию. Цена продажи общая для всего филиала. Себестоимость останется прежней.</small>
+  </form>
+ </div>
+</div>
+{% endif %}
+{% endblock %}

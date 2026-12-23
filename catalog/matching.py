@@ -10,7 +10,10 @@ from .relations import price_roles
 
 IDENTITY = ("barcode", "sku", "title")
 PRICES = ("retail", "buy")
-FIELDS = (*IDENTITY, *PRICES, "qty")
+EXTRA_FIELDS = ("comment", "critical_amount", "desired_amount")
+NEW_FIELDS = tuple("new_" + k for k in IDENTITY)
+EDITABLE = (*PRICES, *IDENTITY, *EXTRA_FIELDS)
+FIELDS = (*IDENTITY, *PRICES, "qty", *EXTRA_FIELDS, *NEW_FIELDS)
 LABELS = {
     "barcode": "Штрихкод",
     "sku": "Артикул",
@@ -18,6 +21,12 @@ LABELS = {
     "retail": "Цена продажи",
     "buy": "Себестоимость",
     "qty": "Количество",
+    "comment": "Комментарий",
+    "critical_amount": "Критичный остаток",
+    "desired_amount": "Желаемый остаток",
+    "new_title": "Новое название",
+    "new_sku": "Новый артикул",
+    "new_barcode": "Новый штрихкод",
 }
 FOOTER = re.compile(
     r"^(?:всего(?: наименований)?|итого|сумма (?:к оплате|заказа)|в том числе|(?:sub)?total(?=$|[\s:,.–—-]+(?:amount\b|price\b|cost\b|due\b|incl\b|excl\b|vat\b|sum\b|with\b|without\b|items?\b|руб\b|\d|[₽$€]|$))|ндс|стоимость заказа|к оплате|отпустил|получатель|поставщик|примечание|директор)(?:\b|:)"
@@ -64,6 +73,17 @@ def keywords(text, kind="price", yc=False):
         s,
     ):
         return {}
+    if kind == "price":
+        if s in ("комментарий", "комментарий к товару", "comment"):
+            return {"comment": 100}
+        if s in ("критический остаток", "критичный остаток", "critical amount"):
+            return {"critical_amount": 100}
+        if s in ("желаемый остаток", "desired amount"):
+            return {"desired_amount": 100}
+        if re.search(r"\b(?:нов[а-я]+|new)\b", s):
+            for pattern, field in ((BAR, "barcode"), (SKU, "sku"), (TITLE, "title")):
+                if pattern.search(s):
+                    return {"new_" + field: 100}
     if BAR.search(s):
         return {"barcode": 100}
     if SKU.search(s):
@@ -260,7 +280,7 @@ def guess(tab, index, kind):
     mapping = {}
     unsure = set()
     used = set()
-    for field in ("barcode", "sku", "title", "buy", "retail", "qty"):
+    for field in (*EXTRA_FIELDS, *NEW_FIELDS, "barcode", "sku", "title", "buy", "retail", "qty"):
         choices = {}
         for w, i in votes[field]:
             if i not in used:
@@ -409,7 +429,10 @@ def guess(tab, index, kind):
     if not set(mapping) & set(IDENTITY):
         unsure.add("sku")
     if not set(mapping) & set(PRICES):
-        unsure.add("buy" if kind == "receipt" else "retail")
+        if kind == "receipt":
+            unsure.add("buy")
+        elif len(mapping) < 2:
+            unsure.add("retail")
     if kind == "receipt" and "qty" not in mapping:
         unsure.add("qty")
     # Keep headerless title/identifier guesses reviewable, even for perfect matches.
@@ -461,8 +484,10 @@ def validate_mapping(tab, spec, kind):
         raise ValueError("Один столбец можно использовать только в одном поле.")
     if not set(m).intersection(IDENTITY):
         raise ValueError("Для поиска нужен штрихкод, артикул или название.")
-    if kind == "price" and not set(m).intersection(PRICES):
-        raise ValueError("Выберите хотя бы одну цену.")
+    if kind == "price" and (len(m) < 2 or "qty" in m):
+        raise ValueError("Нужны признак для поиска и ещё один столбец для обновления.")
+    if kind == "receipt" and set(m).intersection((*NEW_FIELDS, *EXTRA_FIELDS)):
+        raise ValueError("Для приёмки выберите столбцы накладной.")
     if kind == "receipt" and not {"qty", "buy"}.issubset(m):
         raise ValueError("Для приёмки нужны количество и закупочная цена.")
     return {"header": header, "mapping": m, "uncertain": []}
@@ -478,7 +503,7 @@ def extract(tab, spec, kind):
         if FOOTER.match(norm(first)) or FOOTER.match(norm(src.get("title", ""))):
             continue
         has_identity = any(key(src.get(f), f) for f in IDENTITY)
-        has_value = any(src.get(f) for f in (*PRICES, "qty"))
+        has_value = any(src.get(f) for f in (*PRICES, "qty", *NEW_FIELDS, *EXTRA_FIELDS))
         if not has_identity and not has_value:
             continue
         if not has_value and len(values) == 1 and not (src.get("sku") or src.get("barcode")):

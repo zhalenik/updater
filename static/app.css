@@ -885,3 +885,29 @@ tr[data-href]:hover td{background:#fafbff}
 .sizable .resize-col:is(:hover,:focus-visible):after{background:var(--blue);width:3px;height:80%;top:10%}
 .sizable.resizing{cursor:col-resize;user-select:none}
 #src-grid .sizable thead button{padding-inline:16px}
+
+.write-summary{font-size:14px;color:var(--dim);margin:-8px 0 17px;overflow-wrap:anywhere}
+.write-summary b{margin-right:5px;font-weight:580}
+.field-change{font-size:13px;border-top:1px solid var(--line);margin-top:7px;padding-top:5px;overflow-wrap:anywhere}
+.field-change .was{text-decoration:line-through;color:var(--dim);display:block;font-size:12px}
+.field-change b.to{font-weight:550;color:var(--teal)}
+.goods .history-num{white-space:normal;overflow-wrap:anywhere;gap:8px;align-items:flex-start}
+.history-num small{flex-shrink:0}
+#field-dialog{width:min(590px,94vw)}
+#field-dialog .field-grid{gap:9px}
+.field-check{border:1px solid var(--line);border-radius:11px;padding:12px}
+.field-check:has(:checked){background:var(--sky);border-color:#b9cdfa}
+.field-check.unavailable{background:#f7f8fb;color:var(--dim);cursor:default}
+.field-check small{font-size:11px;margin-top:3px}
+#pricing .price-hint{margin-left:27px;font-size:12px}
+#pricing label+.price-hint{margin-top:-12px}
+#pricing div>label+.price-hint{margin-top:3px}
+#pricing{width:min(520px,94vw)}
+@media(max-width:590px){#field-dialog .field-grid{grid-template-columns:1fr}#field-dialog .field-check{padding:10px 12px}.goods .history-num{max-width:100%;text-align:right}}
+
+@media(max-width:1540px){
+  #job .run-title:has(#head-actions .btn:nth-child(4)){display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-bottom:24px}
+  #job .run-title #head-actions{justify-content:flex-start;max-width:100%}
+}
+@media(min-width:991px) and (max-width:1220px){#head-actions .btn{font-size:13px;padding:9px 11px}}
+@media(max-width:590px){#head-actions .btn{min-height:38px;padding:9px 10px;font-size:13px}#head-actions{gap:7px}}

@@ -8,10 +8,16 @@
   const stock=root.dataset.kind==='receipt';
   const csrf=$('[name=csrfmiddlewaretoken]').value;
   const main=$('#run-main'),head=$('#head-actions'),bar=$('#actionbar'),list=$('#list'),err=$('#run-error');
-  const input=$('#query'),groups={matched:'Совпали',check:'Спорные',missing:'Не найдены',new:'К созданию',error:'Ошибки',same:'Без изменений'};
-  const methods={barcode:'Штрихкод',sku:'Артикул',title:'Название',manual:'Вручную',conflict:'Конфликт',similar:'Похожее название'};
+  const input=$('#query'),groups={matched:'Совпали',check:'Спорные',missing:'Не найдены',new:'К созданию',error:'Ошибки',same:'Без изменений',filtered:'Без повышения'};
+  const methods={barcode:'Штрихкод',sku:'Артикул',title:'Название',manual:'Вручную',conflict:'Конфликт',similar:'Похожее название',catalog:'По ID',ai:'AI-подбор'};
   const results={ok:'Готово',unknown:'Сверить',created_only:'Карточка создана',failed:'Ошибка',skipped:'Пропущено',inflight:'Обработка',pending:'Ожидает',created:'Создано'};
-  const fields={sku:'Артикул',barcode:'Штрихкод',title:'Название',retail:'Цена продажи',buy:stock?'Цена закупки':'Себестоимость',qty:'Количество'};
+  const fields={sku:'Артикул',barcode:'Штрихкод',title:'Название',retail:'Цена продажи',buy:stock?'Цена закупки':'Себестоимость',qty:'Количество',comment:'Комментарий',critical_amount:'Критичный остаток',desired_amount:'Желаемый остаток',new_title:'Новое название',new_sku:'Новый артикул',new_barcode:'Новый штрихкод'};
+  const attributes=['title','sku','barcode','comment','critical_amount','desired_amount'];
+  const hasColumn=k=>Object.values(d.selection||{}).some(s=>s.mapping[k]!=null||s.mapping['new_'+k]!=null);
+  const fromFile=(src,k)=>src['new_'+k]??src[k];
+  const checkedFields=()=>d.fields.filter(k=>hasColumn(k)||k==='retail'&&['markup','margin'].includes(d.pricing.source));
+  const fieldLabel=()=>checkedFields().map(k=>fields[k]).join(', ');
+  const cardChanges=r=>attributes.filter(k=>r.after[k]!=null).map(k=>'<div class="field-change"><small>'+fields[k]+'</small><span class="was">'+E(r.before[k]||'—')+'</span><b class="to">'+E(r.after[k])+'</b></div>').join('');
   const E=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
   const icon=(name,size=17)=>'<svg width="'+size+'" height="'+size+'" class="icon" aria-hidden="true"><use href="#i-'+name+'"></use></svg>';
   const nfmt=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3});
@@ -97,7 +103,7 @@
     if(d.finished){protocol();return;}
     const running=d.started;
     const percent=d.progress||0;
-    const title=running?(stock?'Принимаем товары':'Обновляем цены'):d.state==='queued'?'Запуск в очереди':'Сверяем товары';
+    const title=running?(stock?'Принимаем товары':'Обновляем товары'):d.state==='queued'?'Запуск в очереди':'Сверяем товары';
     if(!d.stopping&&!d.submitting)head.innerHTML=action('cancel',running?'Остановить':'Отменить');
     const info=running?'<div class="run-numbers">'+row('Выполнено',fmt(d.ok))+row('Ошибки',fmt(d.failed))+row('Осталось',fmt(Math.max(0,d.total-d.processed)))+'</div>':'';
     const recent=(d.recent||[]).map(r=>'<div class="recent-line"><span class="pill '+E(r.state)+'">'+E(results[r.state])+'</span><b>'+E(r.title)+'</b><small>'+E(r.note)+'</small></div>').join('');
@@ -108,7 +114,10 @@
       (recent?'<section class="section"><h2>Последние действия</h2><div class="panel recent-lines">'+recent+'</div></section>':'');
   }
   function review(){
-    head.innerHTML=action('source',icon('sheet')+'Исходник')+mapBtn()+action('pricing',icon('price')+'Цена продажи')+action('cancel','Отменить','ghost danger');
+    const showFields=!stock&&!d.indexed;
+    head.innerHTML=(d.indexed?'':action('source',icon('sheet')+'Исходник')+mapBtn())+
+      (showFields?action('fields',icon('checkcircle')+'Что обновлять'):'')+
+      action('pricing',icon('price')+'Цена продажи')+action('cancel','Отменить','ghost danger');
     const count=k=>d.stats[k]?.count||0;
     const warn=count('check')+count('error');
     const creates=d.stats.new?.selected||0;
@@ -116,12 +125,14 @@
       E(d.warehouse_name||'Склад не выбран')+'</b><small>'+(d.invoice?'Накладная № '+E(d.invoice):'Укажите склад и номер накладной')+
       '</small></div>'+action('warehouse',d.warehouse?'Изменить':'Выбрать склад',d.warehouse?'':'primary')+'</div>':'';
     const summary=[['matched','Совпали',count('matched'),'green','checkcircle'],['attention','Проверить',warn,'amber','search'],
-      ['missing','Не найдены',count('missing'),'slate','link'],stock?['new','К созданию',count('new'),'blue','plus']:['same','Без изменений',count('same'),'blue','swap']];
-    main.innerHTML=(d.needs_mapping?'<div class="notice warn mapping-note">'+icon('alert',20)+'<span><b>Проверьте столбцы</b>Есть неоднозначные поля. Подтвердите выбор перед запуском.</span>'+action('mapping','Проверить')+'</div>':'')+store+
+      ['missing','Не найдены',count('missing'),'slate','link'],stock?['new','К созданию',count('new'),'blue','plus']:d.pricing.only_up?['filtered','Без повышения',count('filtered'),'blue','filter']:['same','Без изменений',count('same'),'blue','swap']];
+    const mustChoose=showFields&&!checkedFields().length;
+    const fieldInfo=showFields?(mustChoose?'<div class="notice warn mapping-note">'+icon('alert',20)+'<span><b>Выберите, что обновлять</b>Из файла можно перенести коды, название и другие поля без изменения цен.</span>'+action('fields','Выбрать поля')+'</div>':'<div class="write-summary"><b>Обновляем</b> '+E(fieldLabel())+'</div>'):'';
+    main.innerHTML=fieldInfo+(d.needs_mapping?'<div class="notice warn mapping-note">'+icon('alert',20)+'<span><b>Проверьте столбцы</b>Есть неоднозначные поля. Подтвердите выбор перед запуском.</span>'+action('mapping','Проверить')+'</div>':'')+store+
       (d.pricing.source?'<button type="button" class="rule-chip" data-action="pricing">'+icon('price')+'<span>'+(stock?'Новые карточки':'Цена продажи')+' · '+E(d.pricing_label)+'</span>'+icon('edit',15)+'</button>':'')+
       '<div class="metrics stats">'+summary.map(([k,label,n,tone,ico])=>'<button class="panel '+(group===k?'marked':'')+'" data-filter="'+k+'"><span class="tile '+tone+'">'+icon(ico,20)+'</span><div><span>'+label+'</span><strong>'+fmt(n)+'</strong></div></button>').join('')+'</div>'+
-      '<details class="notes"><summary>'+icon('info',17)+' Как прочитан файл · '+lineCount(d.total)+' '+icon('down',15)+'</summary>'+
-      Object.entries(d.selection).map(([i,s])=>{
+      '<details class="notes"><summary>'+icon('info',17)+' '+(d.indexed?'Как рассчитаны цены':'Как прочитан файл')+' · '+lineCount(d.total)+' '+icon('down',15)+'</summary>'+
+      Object.entries(d.indexed?{}:d.selection).map(([i,s])=>{
         const tab=d.options.sheets[Number(i)];
         return '<p><b>'+E(tab.name)+'</b> · '+(s.header?'шапка до строки '+s.header:'без шапки')+'</p>'+
         '<div class="field-chips">'+Object.entries(s.mapping).map(([f,c])=>'<span>'+E(fields[f])+' · '+E(tab.columns.find(x=>x.value===c)?.letter)+'</span>').join('')+'</div>';
@@ -135,12 +146,12 @@
     const requireWarehouse=stock&&(!d.warehouse||!d.invoice);
     bar.innerHTML='<div><b>Выбрано '+fmt(d.selected)+' из '+fmt(d.total)+'</b><small>'+(stock?receiptSum()+' · Новых — '+fmt(creates):'Остальные строки будут пропущены')+'</small></div>'+
        (warn?'<button data-filter="attention" class="plain warning-link">'+icon('alert',16)+' Проверить '+fmt(warn)+'</button>':'')+
-       (d.needs_mapping?action('mapping','Подтвердить столбцы '+icon('right'),'primary'):requireWarehouse?action('warehouse','Склад и накладная '+icon('right'),'primary'):
+       (mustChoose?action('fields','Выбрать поля '+icon('right'),'primary'):d.needs_mapping?action('mapping','Подтвердить столбцы '+icon('right'),'primary'):requireWarehouse?action('warehouse','Склад и накладная '+icon('right'),'primary'):
        action('approve',(stock?'К приёмке':'К обновлению')+' '+icon('right'),'primary',d.selected?'':'disabled'));
   }
   function protocol(){
     head.innerHTML=(d.archive?action('source',icon('sheet')+'Исходник'):'')+(d.labels?'<a class="btn" href="/app/runs/'+d.id+'/labels/">'+icon('price')+'Ценники</a>':'')+(d.started?'<a class="btn" href="/app/runs/'+d.id+'/export/">'+icon('download')+'Протокол XLSX</a>':'')+
-       '<a href="'+(stock?'/app/receipt/':'/app/')+'" class="btn primary">'+icon('plus')+'Новый файл</a>';
+       '<a href="'+(stock?'/app/receipt/':d.indexed?'/app/indexing/':'/app/')+'" class="btn primary">'+icon('plus')+(d.indexed?'Новая индексация':'Новый файл')+'</a>';
     let state=d.state==='done'?'green':['failed','uncertain'].includes(d.state)?'red':'amber';
     const doc=stock?'<p class="small">'+[d.warehouse_name,d.invoice?'Накладная № '+d.invoice:'',d.document?'Документ YCLIENTS № '+d.document:'',d.amount&&d.state==='done'?receiptSum():''].filter(Boolean).map(E).join(' · ')+'</p>':'';
     main.innerHTML='<div class="panel summary"><i class="tile '+state+'">'+icon(d.state==='done'?'checkcircle':'info',25)+'</i>'+
@@ -155,7 +166,7 @@
   function renderList(){
     list.hidden=false;
     const review=d.state==='review';
-    const tabs=review?[['','Все',d.total],...Object.entries(groups).filter(([k])=>d.stats[k]?.count>0).map(([k,v])=>[k,v,d.stats[k].count]),['selected','Выбраны',d.selected]]:
+    const tabs=review?[['',d.pricing.only_up?'По правилу':'Все',d.total-(d.stats.filtered?.count||0)],...Object.entries(groups).filter(([k])=>d.stats[k]?.count>0).map(([k,v])=>[k,v,d.stats[k].count]),['selected','Выбраны',d.selected]]:
       [['','Все строки'],['ok','Успешно',d.ok],['issues','Проверить',d.failed],['skipped','Пропущено']];
     $('#tabs').innerHTML=tabs.map(([k,label,count])=>'<button data-filter="'+k+'" aria-pressed="'+(k===group)+'">'+label+(count!=null?' <span>'+fmt(count)+'</span>':'')+'</button>').join('');
     $('#bulk').innerHTML=review?'<small>'+lineCount(d.found)+' по фильтру</small><button class="plain" data-action="include">Выбрать готовые</button><button class="plain" data-action="exclude">Снять выбор</button>':'';
@@ -166,8 +177,8 @@
       if(box.left<wrap.left||box.right>wrap.right)strip.scrollLeft+=box.left-wrap.left-12;
     }
     if(!d.rows?.length){$('#rows').innerHTML=empty('Нет строк по этому фильтру');$('#pages').innerHTML='';return;}
-    let headers=review?['','Позиция в файле','В YCLIENTS',...(stock?['Кол-во','Закупка']:['Продажа, ₽','Себест., ₽']),'Сверка','']:
-       ['Товар',...(stock?['Остаток до','Приход','Расчётный остаток','Цена закупки']:['Было, ₽','Стало, ₽']),'Результат'];
+    let headers=review?['',d.indexed?'Товар':'Позиция в файле',d.indexed?'Карточка':'В YCLIENTS',...(stock?['Кол-во','Закупка']:['Продажа, ₽','Себест., ₽']),'Сверка','']:
+       ['Товар',...(stock?['Остаток до','Приход','Расчётный остаток','Цена закупки']:['Было','Стало']),'Результат'];
     $('#rows').innerHTML='<div class="table-wrap panel"><table class="goods '+(review?'plan':'report')+'"><thead><tr>'+
       headers.map(t=>'<th>'+t+'</th>').join('')+'</tr></thead><tbody>'+d.rows.map(r=>review?previewRow(r):reportRow(r)).join('')+'</tbody></table></div>';
     $('#pages').innerHTML='<span>'+fmt((d.page-1)*40+1)+'–'+fmt((d.page-1)*40+d.rows.length)+' из '+fmt(d.found)+'</span>'+
@@ -190,7 +201,7 @@
     return '<tr class="'+(r.selected?'chosen':'')+'">'+
       '<td class="tick"><input type="checkbox" aria-label="Выбрать строку '+r.row+'" data-row="'+id+'" '+(r.selected?'checked ':'')+(enabled?'':'disabled')+'></td>'+
       '<td class="item"><small>'+E(r.sheet)+' · '+r.row+'</small><b>'+E(r.source.title||r.source.sku||r.source.barcode||'Без названия')+'</b><small>'+code+'</small></td>'+
-      '<td class="item target" data-label="YCLIENTS">'+(target?'<b>'+E(target)+'</b><small>'+E(label)+(r.good?' · № '+r.good:'')+'</small>':'<span class="muted">'+(r.candidates.length?'Есть варианты':'Нет совпадения')+'</span>')+'</td>'+
+      '<td class="item target" data-label="YCLIENTS">'+(target?(d.indexed?'<b>№ '+r.good+'</b>':'<b>'+E(target)+'</b>')+'<small>'+E(label)+(r.good&&!d.indexed?' · № '+r.good:'')+'</small>'+cardChanges(r):'<span class="muted">'+(r.candidates.length?'Есть варианты':'Нет совпадения')+'</span>')+'</td>'+
       (stock?'<td class="amount" data-label="Количество"><b>'+fmt(r.after.qty||r.source.qty)+'</b> '+E(r.before.unit||'')+'</td><td class="amount" data-label="Цена закупки">'+money(r.after.buy||r.source.buy)+'</td>':priceCell(r,'retail')+priceCell(r,'buy'))+
       '<td class="match"><span class="pill '+E(r.group)+'">'+E(status)+'</span>'+(r.note?'<small>'+E(r.note)+'</small>':'')+'</td>'+
       '<td class="edit"><button class="plain" title="Проверить строку" aria-label="Изменить строку '+r.row+'" data-edit="'+id+'">'+icon('edit',18)+'<span class="mobile">Изменить</span></button></td></tr>';
@@ -198,10 +209,10 @@
   function reportRow(r){
     const val=r.observed||{},ok=r.state==='ok';
     const before=r.before||{};
-    const prices=side=>['retail','buy'].map((f,i)=>'<div class="history-num"><small>'+(i?'Себест.':'Продажа')+'</small>'+fmt(side[f])+'</div>').join('');
+    const prices=side=>[...['retail','buy'].filter(k=>d.fields.includes(k)),...attributes.filter(k=>r.after[k]!=null)].map(f=>'<div class="history-num"><small>'+fields[f]+'</small>'+(attributes.includes(f)?E(side[f]||'—'):money(side[f]))+'</div>').join('');
     return '<tr><td class="item"><small>'+E(r.sheet)+' · '+r.row+'</small><b>'+E(r.title)+'</b><small>'+rowcodes(r.source)+(r.good?' · № '+r.good:'')+'</small></td>'+
       (stock?'<td data-label="Остаток до">'+fmt(before.qty)+'</td><td data-label="Принято">'+(ok?'+'+fmt(val.received):'—')+'</td><td data-label="Расчётный остаток">'+fmt(val.balance)+'</td><td data-label="Закупка">'+money(val.buy)+'</td>':
-        '<td data-label="Было, ₽">'+prices(before)+'</td><td data-label="Стало, ₽">'+(ok||Object.keys(val).length?prices(val):'—')+'</td>')+
+        '<td data-label="Было">'+prices(before)+'</td><td data-label="Стало">'+(ok||Object.keys(val).length?prices(val):'—')+'</td>')+
       '<td class="match"><span class="pill '+E(r.state)+'">'+E(results[r.state]||r.state)+'</span><small>'+E(r.note)+'</small></td></tr>';
   }
   function option(value,label,selected){
@@ -426,7 +437,7 @@
       const spec=selected||tab;
       const preview='<div class="table-wrap sample"><table><thead><tr><th>№</th>'+tab.columns.map(c=>'<th><button type="button">'+E(c.letter)+'</button></th>').join('')+'</tr></thead><tbody>'+
         tab.preview.map(([n,values])=>'<tr><th>'+n+'</th>'+tab.columns.map(c=>'<td>'+E(values[c.value])+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
-      const selectors=Object.entries(fields).filter(([f])=>stock||f!=='qty').map(([field,label])=>{
+      const selectors=Object.entries(fields).filter(([f])=>stock?['barcode','sku','title','retail','buy','qty'].includes(f):f!=='qty').map(([field,label])=>{
         const pick=spec.mapping[field];
         return '<label class="'+(spec.uncertain?.includes(field)?'unsure':'')+'">'+label+
           '<select data-field="'+field+'"><option value="">Не использовать</option>'+
@@ -436,6 +447,7 @@
         '<input type="checkbox" class="use-tab" '+(selected?'checked':'')+'>'+E(tab.name)+' <small> · '+lineCount(tab.count)+'</small></label>'+action('source',icon('sheet',16)+'Исходник','tiny','data-source-sheet="'+i+'"')+'</div>'+
         '<div class="sheet-options" '+(selected?'':'hidden')+'>'+(tab.price_note?'<div class="notice">'+icon('info')+'<span>'+E(tab.price_note)+'</span></div>':'')+'<div class="field-grid">'+selectors+
         '<label>Конец шапки, номер строки<input type="number" step="1" value="'+spec.header+'" min="0" max="'+Math.max(0,tab.last-1)+'" class="heading"></label></div>'+
+        (stock?'':'<small>Поля «Новый артикул», «Новый штрихкод» и «Новое название» нужны, если старое и новое значения в разных столбцах. Что менять, укажите в меню «Что обновлять».</small>')+
         '<small>Без заголовков укажите 0. В образце ниже нажмите букву для сортировки или потяните границу столбца.</small>'+preview+'</div></section>';
     }).join('');
     dlg.innerHTML=dialogTitle('Столбцы и листы')+'<p>Отметьте листы для сверки. Для поиска укажите хотя бы один признак товара. Выделенные поля требуют внимания.</p>'+
@@ -483,23 +495,48 @@
       mount(null);
     });
   }
+  function pickFields(){
+    const dlg=$('#field-dialog');
+    const chosen=checkedFields();
+    function check(k){
+      const calc=k==='retail'&&['markup','margin'].includes(d.pricing.source);
+      const has=hasColumn(k)||calc;
+      return '<label class="check field-check'+(has?'':' unavailable')+'"><input type="checkbox" name="fields" value="'+k+'" '+(has?'':'disabled ')+(chosen.includes(k)?'checked':'')+'><span>'+fields[k]+
+        (has?(calc?'<small>По правилу расчёта</small>':hasColumn('new_'+k)?'<small>Из отдельного столбца нового значения</small>':''):'<small>Нет столбца</small>')+'</span></label>';
+    }
+    dlg.innerHTML=dialogTitle('Что обновлять')+
+      '<p>Выберите поля, которые можно изменить в YCLIENTS. Для поиска используются все сопоставленные признаки. Пустые ячейки не стирают данные.</p>'+
+      '<form class="stack"><div class="field-grid">'+['retail','buy',...attributes].map(check).join('')+'</div>'+
+      '<small>Нужного столбца нет? Проверьте раздел «Столбцы». Если выключить продажу, её правило расчёта и фильтр повышения сбросятся.</small>'+
+      errorBox+'<div class="actions"><button type="button" class="btn" data-close>Отмена</button><button type="submit" class="btn primary">Пересчитать в таблице</button></div></form>';
+    $('form',dlg).onsubmit=e=>{
+      e.preventDefault();
+      const names=new FormData(e.target).getAll('fields');
+      if(!names.length)return showError('Выберите хотя бы одно поле.',dlg);
+      change('edit',{action:'fields',fields:names},dlg,reset);
+    };
+    dlg.showModal();
+  }
   function pricing(){
     const dlg=$('#pricing'), p=d.pricing;
     dlg.innerHTML=dialogTitle('Цена продажи')+
       '<form class="stack"><div class="price-rule-grid">'+
       '<label>Откуда взять цену<select name="source">'+
-      option('file','Из таблицы',p.source)+option('markup','Наценка на закупку',p.source)+option('margin','Маржа в цене продажи',p.source)+'</select></label>'+
-      '<label data-percent><span>Процент, %</span><input name="percent" inputmode="decimal" maxlength="10" required placeholder="Например, 70" value="'+E(p.percent)+'"></label></div>'+
+      (d.indexed?option('index','Изменить текущую цену на %',p.source):option('file','Из таблицы',p.source))+option('markup',d.indexed?'Наценка на себестоимость':'Наценка на закупку',p.source)+option('margin','Маржа в цене продажи',p.source)+'</select></label>'+
+      '<label data-percent><span>Процент, %</span><input name="percent" inputmode="'+(d.indexed?'text':'decimal')+'" maxlength="10" required placeholder="Например, 70" value="'+E(p.percent)+'"></label></div>'+
       '<small id="formula"></small>'+
       '<label>Как оформить цену<select name="adjust">'+option('none','Без округления до целых',p.adjust)+option('round','Округлить до шага',p.adjust)+option('pretty','Красивая цена',p.adjust)+'</select></label>'+
       '<div class="field-grid" data-round><label><span>Шаг</span><select name="step"></select></label>'+
       '<label>Направление<select name="direction">'+option('near','К ближайшей',p.direction)+option('up','Только вверх',p.direction)+'</select></label></div>'+
       (stock?'<small>Цена применяется только к новым карточкам. Продажа существующих товаров при приёмке не меняется.</small>':
-       '<label class="check"><input type="checkbox" name="buy" '+(p.update_buy===false?'':'checked')+'>Обновлять и себестоимость в YCLIENTS</label>')+
-      '<div id="sample" aria-live="polite"></div><small>Считаем от исходных значений файла. Ручные правки и исключения сохранятся. Ничего не запишем до вашего подтверждения.</small>'+errorBox+
+       (d.indexed?'<small>Цена меняется для всего филиала. Себестоимость останется прежней.</small>':
+       (hasColumn('buy')?'<div><label class="check"><input type="checkbox" name="buy" '+(d.fields.includes('buy')?'checked':'')+'>Обновлять и себестоимость в YCLIENTS</label><small class="price-hint">Значение из файла переносится без округления. Выбор действует на весь запуск.</small></div>':'')+
+       (!d.fields.includes('retail')?'<div class="notice warn">Применение правила включит обновление цены продажи.</div>':''))+
+       '<label class="check"><input type="checkbox" name="only_up" '+(p.only_up?'checked':'')+'>Обновлять только при повышении цены продажи</label><small class="price-hint">Сравниваем после округления. Если цена та же или ниже, пропускаем все поля товара.</small>')+
+      '<div id="sample" aria-live="polite"></div><small>Считаем заново от исходных значений. Ручные правки включённых полей сохранятся. Запись только после подтверждения.</small>'+errorBox+
       '<div class="actions"><button type="button" class="btn" data-close>Отмена</button><button type="submit" class="btn primary">Пересчитать в таблице</button></div></form>';
     const form=$('form',dlg), f=form.elements, sample=$('#sample',dlg), submit=$('[type=submit]',dlg);
-    const chosen=()=>({source:f.source.value,percent:f.percent.value,adjust:f.adjust.value,step:Number(f.step.value),direction:f.direction.value,update_buy:stock||f.buy.checked});
+    const chosen=()=>({source:f.source.value,percent:f.percent.value.replace('−','-'),adjust:f.adjust.value,step:Number(f.step.value),direction:f.direction.value,update_buy:stock||!!f.buy?.checked,only_up:!!f.only_up?.checked});
     let last='',timer,ticket=0;
     function preview(){
       const n=++ticket;
@@ -507,7 +544,7 @@
       const adjust=f.adjust.value, file=f.source.value==='file', margin=f.source.value==='margin';
       $('[data-percent]',dlg).hidden=f.percent.disabled=file;
       $('.price-rule-grid',dlg).classList.toggle('single',file);
-      $('#formula',dlg).textContent=file?'Возьмём столбец «Цена продажи» из файла.':margin?'Продажа = закупка ÷ (1 − маржа / 100). Маржа меньше 100%.':'Продажа = закупка × (1 + наценка / 100).';
+      $('#formula',dlg).textContent=f.source.value==='index'?'Положительный процент повышает цену, отрицательный снижает. Для одного округления введите 0.':file?'Возьмём столбец «Цена продажи» из файла.':margin?'Продажа = закупка ÷ (1 − маржа / 100). Маржа меньше 100%.':'Продажа = закупка × (1 + наценка / 100).';
       $('[data-round]',dlg).hidden=adjust==='none';
       if(adjust!==last){
         const pretty=adjust==='pretty';
@@ -517,7 +554,7 @@
       }
       $('.dialog-error',dlg).hidden=true;
       submit.disabled=true;
-      if(!file&&!f.percent.value.trim()){sample.textContent='Укажите процент, чтобы увидеть пример из файла.';return;}
+      if(!file&&!f.percent.value.trim()){sample.textContent='Укажите процент для предварительного расчёта.';return;}
       sample.textContent='Проверяем правило…';
       timer=setTimeout(async()=>{
         if(!dlg.open)return;
@@ -525,7 +562,7 @@
           const ex=await fetchJSON('edit/',{revision:d.revision,action:'sample',pricing:chosen()});
           if(n!==ticket||!dlg.open)return;
           submit.disabled=false;
-          sample.innerHTML=ex.row?'<small>Пример · строка '+ex.row+' · '+E(ex.title)+'</small><div><span>'+(file?'Цена в файле':'Закупка')+' '+money(ex.from)+'</span>'+icon('right',18)+'<b>'+money(ex.to)+'</b></div>':'Нет подходящего примера в первых строках. Проверьте столбцы.';
+          sample.innerHTML=ex.row?'<small>Пример · строка '+ex.row+' · '+E(ex.title)+'</small><div><span>'+(f.source.value==='index'?'Сейчас':file?'Цена в файле':d.indexed?'Себестоимость':'Закупка')+' '+money(ex.from)+'</span>'+icon('right',18)+'<b>'+money(ex.to)+'</b></div>':'Нет подходящего примера в первых строках. Проверьте столбцы.';
         }catch(e){if(n===ticket&&dlg.open){sample.textContent=e.message;}}
       },230);
     }
@@ -554,10 +591,10 @@
     const excluded=d.total-d.selected;
     dlg.innerHTML=dialogTitle(stock?'Подтвердите приёмку':'Подтвердите обновление')+
       '<div class="preflight">'+row('Филиал',E(root.dataset.branch))+(stock?row('Склад',E(d.warehouse_name))+row('Накладная',E(d.invoice))+row('Новых карточек',fmt(create)):'')+
-      (d.pricing.source?row(stock?'Цена новых карточек':'Цена продажи',E(d.pricing_label)):'')+row('Выбрано позиций',fmt(d.selected))+row('Будет пропущено',fmt(excluded))+(stock?row('Сумма приёмки',receiptSum()):'')+'</div>'+
-      '<p>'+(stock?'В YCLIENTS будет создан документ прихода.'+(create?' Сначала создадим новые карточки. Они сохранятся, даже если приход не пройдёт.':''):'Updater изменит цены выбранных товаров в YCLIENTS.')+' Автоматической отмены нет.</p>'+
-      '<form class="stack"><label class="check"><input type="checkbox" required>Я проверил филиал, товары и '+(stock?'количество. Подтверждаю приход.':'цены. Подтверждаю запись.')+'</label>'+errorBox+
-      '<div class="actions"><button type="button" class="btn" data-close>Отмена</button><button class="btn primary">'+(stock?'Принять товары':'Обновить цены')+'</button></div></form>';
+      (!stock?row('Обновить',E(fieldLabel())):'')+(d.pricing.source?row(stock?'Цена новых карточек':'Цена продажи',E(d.pricing_label)):'')+row('Выбрано позиций',fmt(d.selected))+row('Будет пропущено',fmt(excluded))+(stock?row('Сумма приёмки',receiptSum()):'')+'</div>'+
+      '<p>'+(stock?'В YCLIENTS будет создан документ прихода.'+(create?' Сначала создадим новые карточки. Они сохранятся, даже если приход не пройдёт.':''):d.indexed?'Цена изменится во всём филиале YCLIENTS, включая другие склады.':'Updater изменит отмеченные поля в выбранных карточках YCLIENTS.')+' Автоматической отмены нет.</p>'+
+      '<form class="stack"><label class="check"><input type="checkbox" required>Я проверил филиал, товары и '+(stock?'количество. Подтверждаю приход.':'новые значения. Подтверждаю запись.')+'</label>'+errorBox+
+      '<div class="actions"><button type="button" class="btn" data-close>Отмена</button><button class="btn primary">'+(stock?'Принять товары':'Обновить товары')+'</button></div></form>';
     $('form',dlg).onsubmit=e=>{
       e.preventDefault();
       change('launch',{confirm:true,count:d.selected,amount:d.amount,create,warehouse:d.warehouse,invoice:d.invoice},dlg,reset);
@@ -571,6 +608,7 @@
     const src=r.source;
     const usable=v=>v!=null&&!String(v).startsWith('⚠')?v:'';
     const numField=f=>{
+      if(!stock&&!d.fields.includes(f))return '';
       const raw=r.after[f]??(r.method==='manual'?'':d.pricing.source?r.planned[f]:src[f]);
       const old=r.before[f];
       const must=stock&&f!=='retail';
@@ -578,12 +616,16 @@
         '<input inputmode="decimal" maxlength="40" name="'+f+'" '+(must?'required':'')+' placeholder="'+(f==='qty'?'0,000':must?'0,00':'Не менять')+'" value="'+E(usable(raw)==='0'?'':usable(raw))+'">'+
         (!stock?'<small data-old="'+f+'">Сейчас '+money(old)+'</small>':'')+'</label>';
     };
+    const attrFields=attributes.filter(k=>d.fields.includes(k)).map(k=>{
+      const val=r.after[k]??(r.method==='manual'?'':fromFile(src,k));
+      return '<label class="span-2">'+fields[k]+'<input name="'+k+'" value="'+E(usable(val))+'" maxlength="'+({sku:80,barcode:100,title:200,comment:500}[k]||40)+'" placeholder="Не менять"><small data-old="'+k+'"></small></label>';
+    }).join('');
     const newFields=['title','sku','barcode'].map(f=>'<label class="'+(f==='title'?'span-2':'')+'">'+fields[f]+
       '<input name="'+f+'" maxlength="'+(f==='title'?200:f==='sku'?80:100)+'" '+(f==='title'?'required':'')+' value="'+E(usable(r.new?.[f]??src[f]))+'"></label>').join('');
     const select=(k,label,options,selected)=>'<label>'+label+'<select name="'+k+'" required><option value="">Выберите</option>'+
       Object.entries(options).sort((a,b)=>a[1].localeCompare(b[1],'ru')).map(([id,title])=>option(id,title,selected)).join('')+'</select></label>';
-    dlg.innerHTML=dialogTitle('Строка '+r.row+' · '+E(r.sheet))+action('source',icon('sheet')+'Открыть в исходнике','tiny')+
-      '<div class="source"><small>В файле</small><b>'+E(src.title||r.title)+'</b><small>'+rowcodes(src)+'</small>'+
+    dlg.innerHTML=dialogTitle('Строка '+r.row+' · '+E(r.sheet))+(d.indexed?'':action('source',icon('sheet')+'Открыть в исходнике','tiny'))+
+      '<div class="source"><small>'+(d.indexed?'В каталоге':'В файле')+'</small><b>'+E(src.title||r.title)+'</b><small>'+rowcodes(src)+'</small>'+
       '<div class="field-chips">'+['qty','buy','retail'].filter(k=>src[k]).map(k=>'<span>'+fields[k]+' · '+E(src[k])+'</span>').join('')+'</div></div>'+
       (r.note?'<p>'+E(r.note)+'</p>':'')+
       '<form class="stack"><div class="segments"><button type="button" data-mode="link">Сопоставить</button>'+
@@ -592,7 +634,7 @@
       '<label class="search">'+icon('search')+'<input type="search" aria-label="Поиск товара в YCLIENTS" class="lookup" autocomplete="off" placeholder="Поиск по названию, штрихкоду, артикулу"></label><div class="lookup-items"></div></fieldset>'+
       '<fieldset data-create hidden class="field-grid">'+newFields+select('category','Категория',d.options.categories,r.new.category_id)+
       select('unit','Единица измерения',d.options.units,r.new.unit_id)+'<small class="span-2">У новой карточки единицы продажи и списания совпадут. Соотношение 1 к 1.</small></fieldset>'+
-      '<div class="field-grid">'+(stock?numField('qty')+numField('buy')+numField('retail'):numField('retail')+numField('buy'))+'</div>'+
+      '<div class="field-grid">'+(stock?numField('qty')+numField('buy')+numField('retail'):numField('retail')+numField('buy')+attrFields)+'</div>'+
       (stock&&!canCreate?'<small>Создание карточек недоступно. Проверьте права, справочники категорий и единиц измерения.</small>':'')+
       errorBox+'<div class="actions dialog-bottom">'+action('skip','Пропустить','ghost')+'<button class="btn primary" type="submit">Сохранить и выбрать</button></div></form>';
     let mode='link',selected=r.good||null,searchId=0;
@@ -600,7 +642,7 @@
     function pick(g){
       selected=g?.id||null;
       target.innerHTML=g?'<div class="picked">'+icon('checkcircle',20)+'<div><b>'+E(g.title)+'</b><small>'+rowcodes(g)+' · № '+g.id+(g.unit?' · '+E(g.unit):'')+'</small></div></div>':'';
-      $$('[data-old]',dlg).forEach(el=>{el.textContent=g?'Сейчас '+money(g[el.dataset.old]):'';});
+      $$('[data-old]',dlg).forEach(el=>{el.textContent=g?'Сейчас '+(attributes.includes(el.dataset.old)?(g[el.dataset.old]||'—'):money(g[el.dataset.old])):'';});
     }
     function chooseMode(next){
       mode=next;
@@ -636,7 +678,8 @@
     lookup.oninput=()=>{pick(null);search();};
     lookup.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();search();}};
     if(selected)pick(r.before);
-    $('[data-action=source]',dlg).onclick=()=>original(Math.max(0,d.options.sheets.findIndex(s=>s.name===r.sheet)),null,r.row);
+    if(d.indexed)lookup.closest('label').hidden=true;
+    else $('[data-action=source]',dlg).onclick=()=>original(Math.max(0,d.options.sheets.findIndex(s=>s.name===r.sheet)),null,r.row);
     const candidates=d.candidates.filter(g=>r.candidates.includes(g.id));
     if(candidates.length)suggestions(candidates);
     else if(!selected&&!fresh){
@@ -679,6 +722,7 @@
       case 'source':original(Number(Object.keys(d.selection||{})[0]||0));break;
       case 'mapping':mapping();break;
       case 'pricing':pricing();break;
+      case 'fields':pickFields();break;
       case 'approve':approval();break;
       case 'cancel':window.confirmAction(d.started?'Остановить после текущей операции? Подтверждённые изменения останутся в YCLIENTS.':'Отменить запуск? Данные черновика будут удалены.',()=>change('cancel',{},null,reset),d.started?'Остановить':'Отменить запуск');break;
       case 'include':case 'exclude':

@@ -48,7 +48,7 @@
       const [count,original]=amount(x);
       const row=el('div','label-row'), name=el('label','sticker-name'), input=el('input'),pick=el('input'),title=el('span');
       pick.type='checkbox';pick.checked=x.qty>0;pick.disabled=!x.label;pick.setAttribute('aria-label','Выбрать '+x.name);
-      title.append(el('b','',x.name),el('small','',[x.row?'Строка '+x.row:'',x.sku?'Арт. '+x.sku:'',x.barcode||'',x.changed?'':'Только себестоимость'].filter(Boolean).join(' · ')));
+      title.append(el('b','',x.name),el('small','',[x.row?'Строка '+x.row:'',x.sku?'Арт. '+x.sku:'',x.barcode||'',x.changed?'':'Цена не менялась'].filter(Boolean).join(' · ')));
       name.append(pick,title);
       const stock=el('span',count===null?'warning-link':'muted',original!=null&&original!==''?format.format(Number(original)):'—');
       const price=el('button','plain label-value',x.label||'Нет цены');

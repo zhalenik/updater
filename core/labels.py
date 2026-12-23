@@ -52,7 +52,7 @@ def entries(run, ids=None):
     if ids is not None:
         rows = rows.filter(pk__in=ids)
     for line in rows.only(
-        "pk", "title", "row", "good", "source", "before", "observed", "created_good"
+        "pk", "title", "row", "good", "source", "before", "observed", "created_good", "new_item"
     ).iterator(chunk_size=300):
         observed = line.observed
         price = observed.get("retail")
@@ -62,7 +62,7 @@ def entries(run, ids=None):
         stock = observed.get("stock", {})
         yield {
             "id": line.pk,
-            "name": line.title,
+            "name": observed.get("title") or line.title,
             **{
                 k: observed.get(k) or line.before.get(k) or line.new_item.get(k) or line.source.get(k, "")
                 for k in ("sku", "barcode", "category", "unit")

@@ -13,14 +13,23 @@ def rule(data):
     source = data.get("source", "file")
     adjust = data.get("adjust", "none")
     buy = data.get("update_buy", True)
-    if source not in ("file", "markup", "margin") or type(buy) is not bool:
+    up = data.get("only_up", False)
+    if source not in ("file", "markup", "margin", "index") or type(buy) is not bool or type(up) is not bool:
         raise ValueError("Выберите источник цены.")
     if adjust not in ("none", "round", "pretty"):
         raise ValueError("Выберите вариант округления.")
     out = {"source": source, "adjust": adjust, "update_buy": buy}
+    if up:
+        out["only_up"] = True
     if source != "file":
         percent = str(data.get("percent", "")).strip().replace(",", ".")
-        if not re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,4})?", percent) or Decimal(percent) > 10000:
+        if source == "index":
+            if (
+                not re.fullmatch(r"[+-]?[0-9]{1,5}(?:\.[0-9]{1,4})?", percent)
+                or not -100 < Decimal(percent) <= 10000
+            ):
+                raise ValueError("Индексация должна быть больше −100% и не выше 10 000%.")
+        elif not re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,4})?", percent) or Decimal(percent) > 10000:
             raise ValueError("Введите процент от 0 до 10 000, до четырёх знаков после запятой.")
         if source == "margin" and Decimal(percent) >= 100:
             raise ValueError("Маржа должна быть меньше 100%.")
@@ -43,7 +52,9 @@ def describe(pricing):
     first = (
         "Из таблицы"
         if mode == "file"
-        else ("Наценка " if mode == "markup" else "Маржа ") + pricing["percent"].replace(".", ",") + "%"
+        else {"markup": "Наценка ", "margin": "Маржа ", "index": "Индексация "}[mode]
+        + pricing["percent"].replace(".", ",")
+        + "%"
     )
     parts = [first]
     if pricing["adjust"] != "none":
@@ -53,8 +64,8 @@ def describe(pricing):
             else "окончание " + str(pricing["step"])
         )
         parts.append(action + (" вверх" if pricing["direction"] == "up" else " к ближайшей"))
-    if not pricing["update_buy"]:
-        parts.append("только продажа")
+    if pricing.get("only_up"):
+        parts.append("только повышение")
     return " · ".join(parts)
 
 
@@ -85,7 +96,7 @@ def sale(original, pricing):
 def plan(src, kind, pricing):
     if not pricing:
         return parse_values(src, kind)
-    calculated = pricing["source"] != "file"
+    calculated = pricing["source"] in ("markup", "margin")
     fields = src.copy()
     if calculated:
         fields.pop("retail", None)
@@ -107,7 +118,7 @@ def plan(src, kind, pricing):
 
 
 def sample(src, pricing):
-    raw = number(src.get("retail" if pricing["source"] == "file" else "buy"))
+    raw = number(src.get("retail" if pricing["source"] in ("file", "index") else "buy"))
     if raw:
         return {"from": raw, "to": sale(raw, pricing)}
     return None
