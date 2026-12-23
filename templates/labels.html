@@ -7,6 +7,7 @@
 <script defer src="{% static 'labels.js' %}"></script>
 {% endblock %}
 {% block content %}
+{% include "scanner.html" %}
 <div id="labels" data-limit="{{limit|stringformat:'d'}}" data-branch="{{catalog_branch.pk|default:''}}" data-title="{{print_branch}}" data-source="{% if run %}{{run.kind}}{% else %}catalog{% endif %}">
 {% if run %}<a class="muted link" href="{% url 'run' run.pk %}">{% icon 'back' 16 %} К протоколу</a>{% endif %}
 <div class="page-head run-title"><div><h1>Ценники</h1>
@@ -53,7 +54,7 @@
     <label id="category-wrap">Категория<select id="label-category"><option value="">Все категории</option></select></label>
     </div>
     {% if run.kind == 'price' %}<label class="check" id="extra-choice"><input type="checkbox" id="extra">Включить товары без изменения цены продажи</label>{% endif %}
-    <div class="label-controls"><label class="search">{% icon 'search' 16 %}<input id="label-search" type="search" aria-label="Найти товар" placeholder="Товар, артикул, штрихкод"></label>
+    <div class="label-controls"><div class="search scan-search">{% icon 'search' 16 %}<input id="label-search" type="search" aria-label="Найти товар" placeholder="Товар, артикул, штрихкод">{% include "scan_button.html" %}</div>
       <label class="check"><input type="checkbox" id="only-selected">Выбранные</label>
     </div>
     <div class="label-controls mini"><small id="label-filter"></small><div class="actions"><button type="button" class="plain" id="by-amount">{% if run.kind == 'receipt' %}По приёмке{% else %}По остатку{% endif %}</button>

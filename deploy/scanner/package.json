@@ -1,0 +1,1 @@
+{"name":"updater-scan-build","version":"1.0.0","private":true,"dependencies":{"@zxing/library":"0.23.0","esbuild":"0.27.4"}}

@@ -2,6 +2,7 @@
 {% block title %}Индексация цен{% endblock %}
 {% block head %}<link rel="stylesheet" href="{% static 'print.css' %}"><script defer src="{% static 'picker.js' %}"></script><script defer src="{% static 'indexing.js' %}"></script>{% endblock %}
 {% block content %}
+{% include "scanner.html" %}
 <div class="page-head"><div><h1>Индексация цен</h1><p>Соберите товары из каталога, задайте правило и проверьте результат.</p></div></div>
 {% if not catalog_branch %}
 <div class="panel empty"><div class="tile">{% icon 'branch' 24 %}</div><h2>Подключите филиал</h2><p>Для расчёта нужны товары из каталога YCLIENTS.</p><a class="btn primary" href="/app/connections/">Подключить YCLIENTS</a></div>
@@ -17,7 +18,7 @@
       <label>Категория<select id="index-category"></select></label>
     </div>
     <div class="label-controls">
-      <label class="search">{% icon 'search' 16 %}<input type="search" id="index-search" aria-label="Найти товар" placeholder="Товар, артикул, штрихкод"></label>
+      <div class="search scan-search">{% icon 'search' 16 %}<input type="search" id="index-search" aria-label="Найти товар" placeholder="Товар, артикул, штрихкод">{% include "scan_button.html" %}</div>
       <label class="check"><input type="checkbox" id="index-only">Только в списке</label>
     </div>
     <div class="label-controls mini"><small id="index-status" role="status"></small><div class="actions">

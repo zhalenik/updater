@@ -393,7 +393,7 @@
         if(my!==ticket||!dlg.open)return;
         data=result;
         sheet.innerHTML=data.sheets.map((title,i)=>option(i,title,index)).join('');
-        for(const node of [$('#src-go'),search.closest('label'),$('.source-current',dlg),previous,next])node.hidden=!!data.pdf;
+        for(const node of [$('#src-go'),search.closest('.search'),$('.source-current',dlg),previous,next])node.hidden=!!data.pdf;
         field.hidden=assign.hidden=!parent||!!data.pdf;
         if(data.pdf){
           grid.innerHTML='<img class="src-page-image" alt="Страница документа" src="'+url+'source/?sheet='+index+'&amp;image=1">';
@@ -652,7 +652,7 @@
       '<form class="stack"><div class="segments"><button type="button" data-mode="link">Сопоставить</button>'+
       (canCreate?'<button type="button" data-mode="new">Новая карточка</button>':'')+'</div>'+
       '<fieldset data-link><legend>Товар в YCLIENTS</legend><div class="chosen-target"></div>'+
-      '<label class="search">'+icon('search')+'<input type="search" aria-label="Поиск товара в YCLIENTS" class="lookup" autocomplete="off" placeholder="Поиск по названию, штрихкоду, артикулу"></label><div class="lookup-items"></div></fieldset>'+
+      '<div class="search scan-search">'+icon('search')+'<input type="search" aria-label="Поиск товара в YCLIENTS" class="lookup" autocomplete="off" placeholder="Название, штрихкод, артикул"><button type="button" class="scan-btn" aria-label="Сканировать штрихкод" aria-haspopup="dialog" title="Сканировать штрихкод камерой" data-scan>'+icon('camera',20)+'</button></div><div class="lookup-items"></div></fieldset>'+
       '<fieldset data-create hidden class="field-grid">'+newFields+select('category','Категория',d.options.categories,r.new.category_id)+
       select('unit','Единица измерения',d.options.units,r.new.unit_id)+'<small class="span-2">У новой карточки единицы продажи и списания совпадут. Соотношение 1 к 1.</small></fieldset>'+
       '<div class="field-grid">'+(stock?numField('qty')+numField('buy')+numField('retail'):numField('retail')+numField('buy')+attrFields)+'</div>'+
@@ -699,7 +699,7 @@
     lookup.oninput=()=>{pick(null);search();};
     lookup.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();search();}};
     if(selected)pick(r.before);
-    if(d.indexed)lookup.closest('label').hidden=true;
+    if(d.indexed)lookup.closest('.search').hidden=true;
     else $('[data-action=source]',dlg).onclick=()=>original(Math.max(0,d.options.sheets.findIndex(s=>s.name===r.sheet)),null,r.row);
     const candidates=d.candidates.filter(g=>r.candidates.includes(g.id));
     if(candidates.length)suggestions(candidates);

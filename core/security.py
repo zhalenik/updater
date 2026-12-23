@@ -194,7 +194,17 @@ class Headers:
             f"font-src 'self' data:{domains}; connect-src 'self'{domains}; "
             f"frame-src 'self'{domains}; frame-ancestors 'none'; form-action 'self'"
         )
-        response["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
+        scanner = (
+            getattr(getattr(request, "resolver_match", None), "url_name", "")
+            in {"catalog_labels", "labels", "run", "indexing"}
+            and getattr(request, "user", None)
+            and request.user.is_authenticated
+            and response.status_code == 200
+        )
+        camera = "(self)" if scanner else "()"
+        response["Permissions-Policy"] = f"camera={camera}, microphone=(), geolocation=(), payment=()"
+        if scanner:
+            response["Content-Security-Policy"] += "; worker-src 'self'; media-src 'self' blob:"
         if not request.path.startswith("/assets/"):
             response["Cache-Control"] = "private, no-store"
         if hasattr(request, "user") and request.user.is_authenticated and request.path.startswith("/app/"):

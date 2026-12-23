@@ -1,0 +1,26 @@
+{% load static ui %}
+<dialog id="scanner" aria-labelledby="scan-title" aria-describedby="scan-message" data-reader="{% static 'vendor/barcode-reader.js' %}">
+  <div class="dialog-top">
+    <h2 id="scan-title">Сканировать штрихкод</h2>
+    <button class="plain" data-close type="button" aria-label="Закрыть сканер">{% icon "close" 20 %}</button>
+  </div>
+  <div class="scan-view">
+    <video muted playsinline autoplay aria-label="Камера устройства"></video>
+    <div class="scan-target" aria-hidden="true"><i></i></div>
+    <div id="scan-idle" aria-hidden="true">{% icon 'barcode' 52 %}</div>
+  </div>
+  <div class="scan-tools" hidden>
+    <select id="scan-camera" aria-label="Камера" hidden></select>
+    <button class="btn tiny" type="button" id="scan-light" aria-pressed="false" hidden>{% icon 'bolt' 17 %}Фонарик</button>
+    <label class="scan-zoom" hidden>Зум<input type="range" id="scan-zoom"></label>
+  </div>
+  <p role="status" id="scan-message" aria-live="polite">Запрашиваем камеру…</p>
+  <div class="scan-actions">
+    <button type="button" class="btn" id="scan-retry" hidden>Включить камеру</button>
+    <button type="button" class="btn" id="scan-photo">{% icon 'file' 17 %}Выбрать фото</button>
+    <button type="button" class="btn" id="scan-manual">Ввести вручную</button>
+  </div>
+  <input id="scan-image" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+  <small>Кадры и фото обрабатываются на этом устройстве. В поиск попадает только распознанный код.</small>
+</dialog>
+<script defer src="{% static 'scanner.js' %}"></script>

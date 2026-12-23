@@ -48,6 +48,8 @@ jobs:
           node --check static/picker.js
           node --check static/indexing.js
           node --check static/support.js
+          node --check static/scanner.js
+          node --check static/vendor/barcode-reader.js
           docker compose -f deploy/truenas.yaml config --quiet
           UPDATER_LOCAL=1 python manage.py makemigrations --check --dry-run
       - name: Run offline PostgreSQL tests

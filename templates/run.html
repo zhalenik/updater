@@ -2,6 +2,7 @@
 {% block title %}{% if run.indexed %}Индексация цен{% elif run.kind == 'price' %}Обновление товаров{% else %}{{run.get_kind_display}}{% endif %} · {{run.filename}}{% endblock %}
 {% block head %}<script defer src="{% static 'run.js' %}"></script>{% endblock %}
 {% block content %}
+{% include "scanner.html" %}
 <div id="job" data-job="{{run.pk}}" data-branch="{{run.branch}}" data-kind="{{run.kind}}">
   <a href="/app/history/" class="muted link">{% icon 'back' 16 %} История запусков</a>
   <div class="page-head run-title">
@@ -17,7 +18,7 @@
     <form method="post" action="{% url 'original' run.pk %}" data-confirm="Удалить зашифрованный оригинал из истории? Его нельзя будет скачать или посмотреть повторно. Протокол сохранится.">{% csrf_token %}<button class="plain danger" name="action" value="erase">Удалить файл</button></form></div>
   </div>
   <div id="list" hidden>
-    <div class="row table-top"><div id="tabs" class="tabs"></div><label class="search">{% icon "search" 17 %}<input type="search" id="query" placeholder="Товар, код, строка" aria-label="Поиск товара"></label></div>
+    <div class="row table-top"><div id="tabs" class="tabs"></div><div class="search scan-search">{% icon "search" 17 %}<input type="search" id="query" placeholder="Товар, код, строка" aria-label="Поиск товара">{% include "scan_button.html" %}</div></div>
     <div id="bulk"></div>
     <div id="rows"></div>
     <div class="pager" id="pages"></div>
@@ -28,7 +29,7 @@
   <div class="dialog-top"><h2>Исходный файл</h2><button class="plain" data-close aria-label="Закрыть">{% icon "close" 20 %}</button></div>
   <div class="source-filters">
     <select aria-label="Лист" id="src-sheet"></select>
-    <label class="search">{% icon "search" 16 %}<input type="search" maxlength="100" placeholder="Поиск по листу" aria-label="Поиск по листу" id="src-search"></label>
+    <div class="search scan-search">{% icon "search" 16 %}<input type="search" maxlength="100" placeholder="Поиск по листу" aria-label="Поиск по листу" id="src-search">{% include "scan_button.html" %}</div>
     <form id="src-go"><input id="src-line" inputmode="numeric" min="1" max="1048576" type="number" placeholder="№ строки" aria-label="Номер строки"><button class="btn tiny">Перейти</button></form>
     <select id="src-zoom" aria-label="Масштаб"><option value="0.8">80%</option><option value="1" selected>100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select>
   </div>
