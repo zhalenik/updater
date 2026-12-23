@@ -185,3 +185,40 @@ class Tables(SimpleTestCase):
         tab = parse(book(rows, ["Артикул", "Цена руб."]), "xlsx")["sheets"][0]
         self.assertIn("retail", guess(tab, Index([]), "price")["uncertain"])
         self.assertEqual(guess(tab, Index(goods), "price")["mapping"], {"sku": "0", "buy": "1"})
+
+    def test_shared_formula_markup_and_rounding_are_different_roles(self):
+        data = book(
+            [
+                [f"ST-{i}", 1, "Товар " + str(i), "100 мл", 100 * i, 170 * i, None, 170 * i]
+                for i in range(1, 8)
+            ],
+            header=None,
+        )
+        path = "xl/worksheets/sheet1.xml"
+        with ZipFile(BytesIO(data)) as z:
+            xml = z.read(path).decode()
+        for i in range(1, 8):
+            for col, group, formula in (("F", 0, "E1+(E1*70%)"), ("H", 1, "MROUND(F1,10)")):
+                fragment = f'<c r="{col}{i}" t="n">'
+                fx = (
+                    f'<f t="shared" si="{group}"/>'
+                    if i > 1
+                    else f'<f t="shared" ref="{col}1:{col}7" si="{group}">{formula}</f>'
+                )
+                xml = xml.replace(fragment, fragment + fx)
+        tab = parse(replace_parts(data, **{path: xml.encode()}), "xlsx")["sheets"][0]
+        self.assertEqual(tab["relations"]["4:5:markup"], 7)
+        spec = guess(tab, Index([]), "price")
+        self.assertEqual(spec["mapping"]["buy"], "4")
+        self.assertEqual(spec["mapping"]["retail"], "5")
+        self.assertIn("округлённые", spec["price_note"])
+        self.assertTrue(spec["uncertain"])
+
+    def test_rounding_alone_never_creates_a_cost_price(self):
+        prices = [1002, 1107, 2385, 2651, 3677, 4693]
+        tab = parse(book([[f"SKU-{p}", p, round(p / 10) * 10] for p in prices], header=None), "xlsx")[
+            "sheets"
+        ][0]
+        spec = guess(tab, Index([]), "price")
+        self.assertNotIn("buy", spec["mapping"])
+        self.assertEqual(spec["mapping"]["retail"], "1")

@@ -80,8 +80,7 @@ jobs:
           tag="release-${GITHUB_SHA:0:12}"
           gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --title "Updater $(cat VERSION) · ${GITHUB_SHA:0:12}" --notes "Linux amd64 · TrueNAS Custom App · docker load -i updater.tar.gz"
           gh release upload "$tag" updater.tar.gz updater.tar.gz.sha256 updater.yaml --clobber
-      - name: Publish to GHCR when explicitly enabled
-        if: vars.PUBLISH_GHCR == 'true'
+      - name: Publish verified release to GHCR
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -89,5 +88,5 @@ jobs:
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/suite"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE:$GITHUB_SHA"
-          docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:main"
-          docker push "$IMAGE:main"
+          docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:stable"
+          docker push "$IMAGE:stable"

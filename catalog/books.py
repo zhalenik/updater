@@ -28,6 +28,7 @@ from .limits import (
     MAX_XML,
     InvalidWorkbook,
 )
+from .relations import classify
 
 OLE = bytes.fromhex("D0CF11E0A1B11AE1")
 DANGEROUS = "Книга содержит макросы, команды или вложенные объекты. Сохраните только значения в новом XLSX."
@@ -307,6 +308,7 @@ def xlsx(raw, book):
             seen.add(part)
             tab = book.add(sheet.get("name", ""))
             row = 0
+            shared = {}
             for el in xml_parts(z, part, ("row", "mergeCell")):
                 if tag(el) == "mergeCell":
                     a, b = el.get("ref", "").split(":")
@@ -327,6 +329,22 @@ def xlsx(raw, book):
                     else:
                         col += 1
                     val = cell_value(cell, strings, styles.get(int(cell.get("s", 0)), ""), book)
+                    if val:
+                        for elpart in cell:
+                            if tag(elpart) == "f":
+                                relation = classify(tab, elpart.text, row, col)
+                                if elpart.get("t") == "shared" and row <= 5000:
+                                    token = (elpart.get("si", "")[:12], col)
+                                    if relation and ":" in elpart.get("ref", "") and len(shared) < 2048:
+                                        a, b = elpart.get("ref").split(":")
+                                        begin, left = ref(a)
+                                        stop, right = ref(b)
+                                        if left <= col <= right and begin <= row <= stop:
+                                            shared[token] = (relation, stop)
+                                    elif not elpart.text and token in shared:
+                                        relation, stop = shared[token]
+                                        if row <= stop:
+                                            tab["relations"][relation] += 1
                     if val:
                         values[col] = val
                 book.row(tab, row, values)

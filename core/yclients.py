@@ -259,6 +259,14 @@ class API:
                 raise YCError(UNKNOWN if unknown else f"{msg} (HTTP {code})", code, unknown)
             try:
                 data = resp.json()
+                if (
+                    auth
+                    and code == 201
+                    and isinstance(data, dict)
+                    and data.get("user_token")
+                    and data.get("success") is not False
+                ):
+                    return {"user_token": data["user_token"]}, {}
                 if not isinstance(data, dict) or data.get("success") is not True:
                     raise ValueError()
                 if "data" not in data and not path.startswith("/marketplace/"):

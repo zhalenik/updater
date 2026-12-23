@@ -124,7 +124,7 @@ services:
       npm:
         aliases: [updater-edge]
     ports:
-      - "127.0.0.1:31306:31306"
+      - "192.168.68.106:31306:31306"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:31306/health/"]
       interval: 25s

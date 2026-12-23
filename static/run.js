@@ -217,7 +217,7 @@
       }).join('');
       return '<section class="sheet-setup" data-sheet="'+i+'"><div class="row"><label class="check">'+
         '<input type="checkbox" class="use-tab" '+(selected?'checked':'')+'>'+E(tab.name)+' <small> · '+lineCount(tab.count)+'</small></label></div>'+
-        '<div class="sheet-options" '+(selected?'':'hidden')+'><div class="field-grid">'+selectors+
+        '<div class="sheet-options" '+(selected?'':'hidden')+'>'+(tab.price_note?'<div class="notice">'+icon('info')+'<span>'+E(tab.price_note)+'</span></div>':'')+'<div class="field-grid">'+selectors+
         '<label>Конец шапки, номер строки<input type="number" step="1" value="'+spec.header+'" min="0" max="'+Math.max(0,tab.last-1)+'" class="heading"></label></div>'+
         '<small>Считываем всё после этой строки. Если заголовков нет, укажите 0.</small>'+preview+'</div></section>';
     }).join('');

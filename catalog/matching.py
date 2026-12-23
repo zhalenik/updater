@@ -6,6 +6,7 @@ from decimal import Decimal
 from statistics import median
 
 from .numbers import key, norm, number
+from .relations import price_roles
 
 IDENTITY = ("barcode", "sku", "title")
 PRICES = ("retail", "buy")
@@ -94,6 +95,8 @@ def keywords(text, kind="price", yc=False):
         return {"retail": 100} if yc else {"buy": 85}
     if BUY.search(s):
         return {"buy": 105}
+    if "округл" in s:
+        return {"retail": 81}
     if RETAIL.search(s):
         return {"retail": 105}
     if "цена с ндс" in s:
@@ -315,6 +318,25 @@ def guess(tab, index, kind):
             ".12"
         ):
             unsure.add("retail")
+    note = ""
+    if tab.get("relations") or not start or len(set(mapping) & set(PRICES)) < 2:
+        potential = set(columns) - {mapping[f] for f in (*IDENTITY, "qty") if f in mapping}
+        cost, original, rounded = price_roles(tab, data, potential)
+        if original:
+            if cost and ("buy" not in mapping or not start):
+                mapping["buy"] = cost
+                unsure.add("buy")
+            if rounded and mapping.get("buy") in {rounded, original} and not cost:
+                mapping.pop("buy", None)
+                unsure.discard("buy")
+            if original != mapping.get("buy") and (rounded or "retail" not in mapping):
+                if not start or mapping.get("retail") in (None, original, rounded):
+                    mapping["retail"] = original
+                    unsure.add("retail")
+            if rounded:
+                note = f"Столбец {column_name(rounded)} содержит округлённые цены из {column_name(original)}. Для продажи предложена исходная цена. Можно выбрать округлённую."
+            elif cost:
+                note = f"Столбец {column_name(original)} рассчитан из {column_name(cost)}. Проверьте закупочную и розничную цену."
     if "retail" not in mapping and "buy" not in mapping:
         # Without semantic headers these are suggestions, never ready for bulk execution.
         available = []
@@ -416,6 +438,7 @@ def guess(tab, index, kind):
         "count": len(rows),
         "score": score,
         "hits": hits,
+        "price_note": note,
     }
 
 
