@@ -27,6 +27,20 @@ def replace_parts(data, **extra):
 
 
 class Tables(SimpleTestCase):
+    def test_total_in_product_names_and_summary_rows(self):
+        names = [
+            "Total repair shampoo",
+            "Total care 200",
+            "Total",
+            "Total amount",
+            "Total: 3300",
+            "Subtotal",
+            "Итого к оплате",
+        ]
+        rows = [[n, {"0": str(n), "1": name, "2": "500"}] for n, name in enumerate(names, 1)]
+        spec = {"header": 0, "mapping": {"sku": "0", "title": "1", "buy": "2"}}
+        self.assertEqual(list(dict(extract({"rows": rows}, spec, "price"))), [1, 2])
+
     def test_decimals_and_codes(self):
         for v in (
             "1 234,50 руб.",

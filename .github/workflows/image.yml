@@ -72,6 +72,8 @@ jobs:
           docker save "$IMAGE:$GITHUB_SHA" | gzip -1 > updater.tar.gz
           sha256sum updater.tar.gz > updater.tar.gz.sha256
           sed "s/REVISION_SHA/$GITHUB_SHA/g" deploy/truenas.yaml > updater.yaml
+          sed -e '1d' -e 's/REVISION_SHA/stable/g' -e 's/pull_policy: never/pull_policy: if_not_present/' deploy/truenas.yaml > updater-stable.yaml
+          docker compose -f updater-stable.yaml config --quiet
       - name: Publish the verified image and TrueNAS YAML
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,7 +81,7 @@ jobs:
           set -eu
           tag="release-${GITHUB_SHA:0:12}"
           gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --title "Updater $(cat VERSION) · ${GITHUB_SHA:0:12}" --notes "Linux amd64 · TrueNAS Custom App · docker load -i updater.tar.gz"
-          gh release upload "$tag" updater.tar.gz updater.tar.gz.sha256 updater.yaml --clobber
+          gh release upload "$tag" updater.tar.gz updater.tar.gz.sha256 updater.yaml updater-stable.yaml --clobber
       - name: Publish verified release to GHCR
         env:
           GH_TOKEN: ${{ github.token }}
