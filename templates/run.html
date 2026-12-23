@@ -10,7 +10,7 @@
     <div class="row-sub"><span>{% icon 'file' 16 %}{{run.filename}}</span><span>{% icon 'branch' 16 %}{{run.branch}}</span><span>{{run.created|date:"d.m.Y · H:i"}} МСК</span><span>№ {{run.pk|stringformat:"s"|slice:":8"}}</span></div></div>
     <div class="actions" id="head-actions"></div>
   </div>
-  {% if run.kind == "rollback" and run.rollback_of_id %}<a class="original-link" href="{% url 'run' run.rollback_of_id %}">{% icon "history" 16 %}Исходная операция № {{run.rollback_of_id|stringformat:"s"|slice:":8"}}{% icon "right" 14 %}</a>{% endif %}
+  {% if run.kind == "rollback" and run.rollback_of_id %}<a class="original-link" href="{% url 'run' run.rollback_of_id %}">{% icon "history" 16 %}Исходная операция № {{run.rollback_of_id|stringformat:"s"|slice:":8"}}{% icon "right" 14 %}</a>{% elif run.kind == "rollback" and run.rollback_meta.source_reference %}<small class="original-link">{% icon "history" 16 %}Исходная операция № {{run.rollback_meta.source_reference|slice:":8"}} · срок хранения истёк</small>{% endif %}
   <div id="run-error" role="alert" hidden class="notice error"></div>
   <div id="run-main"><div class="empty panel"><div class="spinner"></div><h2>Открываем запуск</h2><noscript>Для просмотра включите JavaScript.</noscript></div></div>
   <div id="archive-panel" class="panel archive-panel" hidden>

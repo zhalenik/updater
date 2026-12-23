@@ -98,7 +98,7 @@ class DemoCatalog:
     def permissions(self):
         return self.rights.copy()
 
-    def read(self, pk):
+    def read(self, pk, *, after_write=False):
         return deepcopy(self.raw[pk])
 
     def catalog(self, progress=None):
@@ -169,10 +169,10 @@ class ReceiptCatalog(DemoCatalog):
         self.raw[pk]["actual_amounts"] = [{"storage_id": 10, "amount": 0}, {"storage_id": 11, "amount": 0}]
         return pk
 
-    def read(self, pk):
+    def read(self, pk, *, after_write=False):
         if pk in self.deleted:
             raise YCError("Не найден", 404)
-        return super().read(pk)
+        return super().read(pk, after_write=after_write)
 
     def receive(self, warehouse, invoice, lines, reference):
         doc, txs = super().receive(warehouse, invoice, lines, reference)

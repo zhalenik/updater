@@ -20,7 +20,7 @@ from catalog.matching import LABELS, PRICES
 from catalog.numbers import norm
 
 from . import archive, products, review, rollback
-from .jobs import TERMINAL, finish
+from .jobs import TERMINAL, expire, finish
 from .models import Account, Connection, Draft, Line, Run
 from .security import UserError, api, audit, digest, payload, positive, seal, take, text, unseal
 
@@ -306,7 +306,7 @@ def state(request, job):
         with transaction.atomic():
             r = current(request, job, True)
             if r.state == "review" and r.expires <= timezone.now():
-                finish(r, "expired", "Срок черновика истёк. Загрузите файл ещё раз.")
+                expire(r)
                 r.refresh_from_db()
     data = compact(r)
     if request.GET.get("light") == "1":
@@ -724,7 +724,7 @@ def export(request, job):
                 r.warehouse_name,
                 r.document,
                 r.get_kind_display(),
-                str(r.rollback_of_id or ""),
+                str(r.rollback_of_id or r.rollback_meta.get("source_reference", "")),
                 before.get("qty"),
                 after.get("qty", after.get("balance")),
                 "Да" if after.get("removed") else "",

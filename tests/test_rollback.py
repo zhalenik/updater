@@ -296,6 +296,74 @@ class WholeOperation(RollbackFlow):
             jobs.clean()
         self.assertFalse(Run.objects.filter(pk=parent.pk).exists())
 
+    def test_expired_preview_reopens_from_the_source_without_a_file(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from core.models import Original
+
+        parent = self.done()
+        Original.objects.filter(run=parent).delete()
+        child = self.preview(parent)
+        child.expires = timezone.now() - timedelta(seconds=1)
+        child.save()
+        data = self.status(child)
+        self.assertEqual(data["state"], "expired")
+        self.assertIn("исходную операцию", data["message"])
+        self.assertNotIn("Загрузите", data["message"])
+        self.assertFalse(child.lines.exists())
+        self.assertEqual(self.preview(parent).total, 2)
+        self.assertEqual(len(self.api.writes), 2)
+
+    def test_archive_cannot_resurrect_a_reversed_operation(self):
+        from datetime import timedelta
+
+        from django.test import override_settings
+        from django.utils import timezone
+
+        from core import archive
+        from core.models import Run
+
+        archive.apply_policy("730", "12")
+        parent = self.done()
+        child = self.preview(parent)
+        self.confirm(child)
+        child = self.cycle()
+        self.assertEqual(child.state, "done")
+        old = timezone.now() - timedelta(days=380)
+        Run.objects.filter(pk__in=[parent.pk, child.pk]).update(created=old, finished=old)
+        with override_settings(HISTORY_DAYS=365):
+            jobs.clean()
+            self.assertEqual(self.status(parent)["rollback"]["state"], "done")
+            self.assertEqual(self.post(parent, "rollback")["url"], f"/app/runs/{child.pk}/")
+            archive.apply_policy("365", "12")
+            jobs.clean()
+            self.assertFalse(Run.objects.filter(pk=parent.pk).exists())
+            jobs.clean()
+            self.assertFalse(Run.objects.filter(pk=child.pk).exists())
+
+    def test_export_retains_parent_reference_after_the_original_expires(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from core.models import Original, Run
+
+        parent = self.done()
+        child = self.preview(parent)
+        self.confirm(child)
+        child = self.cycle()
+        Original.objects.filter(run=parent).delete()
+        Run.objects.filter(pk=parent.pk).update(finished=timezone.now() - timedelta(days=400))
+        jobs.clean()
+        child.refresh_from_db()
+        self.assertIsNone(child.rollback_of_id)
+        self.assertContains(self.client.get(f"/app/runs/{child.pk}/"), "срок хранения истёк")
+        report = self.client.get(f"/app/runs/{child.pk}/export/")
+        rows = list(load_workbook(BytesIO(report.content)).active.values)
+        self.assertEqual(rows[1][rows[0].index("Исходный запуск")], str(parent.pk))
+
     def test_concurrent_previews_unique(self):
         child = self.preview(self.done())
         child.pk = None

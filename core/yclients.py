@@ -244,7 +244,9 @@ class API:
             raise YCError("Неизвестный тип подключения.")
         return cls(configuration()["YC_PARTNER"], val, conn.company, guard=guard)
 
-    def call(self, method, path, *, params=None, body=None, write=False, auth=False):
+    def call(self, method, path, *, params=None, body=None, write=False, auth=False, after_write=False):
+        if after_write and method != "GET":
+            raise ValueError("Only a verification read may finish after a stop request")
         if method != "GET" and not auth and not write:
             raise ValueError("Explicit write required")
         if not re.fullmatch(r"/[A-Za-z0-9_/]+", path):
@@ -252,7 +254,7 @@ class API:
         for attempt in range(3 if method == "GET" else 1):
             throttle()
             if self.guard:
-                self.guard()
+                self.guard(after_write=after_write)
             try:
                 resp = self.http.request(
                     method,
@@ -396,8 +398,8 @@ class API:
             if isinstance(c, dict) and c.get("id") and not c.get("is_chain")
         ]
 
-    def read(self, pk):
-        raw, _ = self.call("GET", V1 + f"goods/{self.company}/{positive(pk)}")
+    def read(self, pk, *, after_write=False):
+        raw, _ = self.call("GET", V1 + f"goods/{self.company}/{positive(pk)}", after_write=after_write)
         if isinstance(raw, list) and len(raw) == 1:
             raw = raw[0]
         if item(raw, self.company)["id"] != pk:

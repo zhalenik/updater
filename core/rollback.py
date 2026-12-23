@@ -114,6 +114,7 @@ def start(request, job):
                 document=source.document if receipt else "",
                 total=source.succeeded,
                 rollback_meta={
+                    "source_reference": str(source.pk),
                     "created_cards": cards,
                     "original_total": source.total,
                     "source_uncertain": source.state == "uncertain",
@@ -296,7 +297,7 @@ def prepare(run):
         current = Run.objects.select_for_update().get(pk=run.pk)
         jobs.guard(run)
         if current.expires <= timezone.now():
-            raise jobs.Stopped()
+            return jobs.expire(current)
         current.lines.all().delete()
         Line.objects.bulk_create(lines, batch_size=200)
         current.stats = review.stats(current)
@@ -416,10 +417,8 @@ def restore_prices(run, api, perms, lines, originals):
                 raise UserError(OUTDATED)
             fresh = before
             if line.group != "same":
-                jobs.write_line(line, "inflight", "Восстанавливаем значения")
-                api.restore_card(raw, line.after)
+                after = jobs.update_and_verify(run, line, api, raw, restoring=True)
                 sent = True
-                after = api.read(line.good)
                 fresh = masked(item(after, run.company), perms)
                 if (
                     not ensure_raw(after, line.after)

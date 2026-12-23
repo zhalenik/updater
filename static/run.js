@@ -110,7 +110,7 @@
     main.innerHTML='<section class="panel live"><div class="live-head"><span class="spinner"></span><h2>'+(d.stopping?'Останавливаем…':title)+'</h2><strong>'+(running?percent+'%':'')+'</strong></div>'+
       '<p aria-live="polite">'+E(d.message)+'</p><progress aria-label="Выполнение" max="100" '+(running?'value="'+percent+'"':'')+'></progress>'+
       (running?'<p class="small">Обработано позиций — '+fmt(d.processed)+' из '+fmt(d.total)+'</p>':'')+info+
-      '<div class="safe">'+icon('info')+'Страницу можно закрыть. Запуск продолжится, результат будет в истории.</div></section>'+
+      '<div class="safe">'+icon('info')+(d.stopping?'Новые запросы на изменение отправлять не будем. Проверим результат уже отправленного запроса и сохраним протокол.':'Страницу можно закрыть. Запуск продолжится, результат будет в истории.')+'</div></section>'+
       (recent?'<section class="section"><h2>Последние действия</h2><div class="panel recent-lines">'+recent+'</div></section>':'');
   }
   const normalized=()=>['ready','local'].includes(d.ai);

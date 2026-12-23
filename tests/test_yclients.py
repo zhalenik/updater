@@ -61,6 +61,9 @@ class APIContracts(Offline):
         with self.assertRaises(ValueError):
             self.api.call("POST", "/api/v1/test")
         with self.assertRaises(ValueError):
+            self.api.call("PUT", "/api/v1/test", write=True, after_write=True)
+        self.assertEqual(self.http.request.call_count, 1)
+        with self.assertRaises(ValueError):
             self.api.call("GET", "https://example.invalid/path")
         with self.assertRaises(YCError):
             item(self.good, COMPANY + 1)

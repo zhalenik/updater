@@ -84,6 +84,16 @@ def finish(run, state, msg):
     )
 
 
+def expire(run):
+    if run.kind == "rollback":
+        text = "Срок сверки истёк. Откройте исходную операцию в истории и нажмите «Откатить» ещё раз."
+    elif run.indexed:
+        text = "Срок черновика истёк. Выберите товары заново в разделе «Индексация цен»."
+    else:
+        text = "Срок черновика истёк. Загрузите файл ещё раз."
+    finish(run, "expired", text)
+
+
 @transaction.atomic
 def claim(ai_lane=None):
     qs = Run.objects.filter(state__in=("queued", "preparing")).order_by("updated")
@@ -141,7 +151,11 @@ def connector(run):
         from .market import verify_active
 
         verify_active(conn)
-    return API.for_connection(conn, guard=lambda: guard(run))
+    # A stop is a boundary between cards. A GET confirming a write that is already
+    # acknowledged can finish, but account and connection revocation always take effect.
+    return API.for_connection(
+        conn, guard=lambda *, after_write=False: guard(run, allow_stop=not after_write)
+    )
 
 
 def read_draft(run):
@@ -173,8 +187,8 @@ def read_draft(run):
     with transaction.atomic():
         current = Run.objects.select_for_update().get(pk=run.pk)
         guard(run)
-        if timezone.now() > current.expires:
-            raise Stopped()
+        if timezone.now() >= current.expires:
+            return expire(current)
         current.lines.all().delete()
         Line.objects.bulk_create(lines, batch_size=250)
         draft.save(update_fields=["reference", "workbook"] if run.indexed or run.ai_mode else ["reference"])
@@ -222,6 +236,25 @@ def verify_card(line, g, kind):
         raise UserError("Карточка изменилась после сверки. Повторите сверку заново.")
 
 
+def update_and_verify(run, line, api, raw, *, restoring=False):
+    """Stop before a write or finish reading its result. Never replay a write."""
+    guard(run)
+    write_line(line, "inflight", "Восстанавливаем значения" if restoring else "Отправляем изменения")
+    try:
+        if restoring:
+            api.restore_card(raw, line.after)
+        else:
+            api.update_prices(raw, line.after)
+    except Stopped:
+        # The API guard stopped this attempt before transmission.
+        write_line(line, "pending", "Остановлено до отправки")
+        raise
+    try:
+        return api.read(line.good, after_write=True)
+    except (UserError, Stopped) as exc:
+        raise YCError(UNKNOWN, unknown=True) from exc
+
+
 def apply_prices(run, api, perms, lines):
     for line in lines:
         products.validate_changes(run, line)
@@ -240,12 +273,7 @@ def apply_prices(run, api, perms, lines):
             from .rollback import remember
 
             remember(line, raw)
-            write_line(line, "inflight", "Отправляем изменения")
-            api.update_prices(raw, line.after)
-            try:
-                fresh = item(api.read(line.good), run.company)
-            except (UserError, Stopped) as exc:
-                raise YCError(UNKNOWN, unknown=True) from exc
+            fresh = item(update_and_verify(run, line, api, raw), run.company)
             if perms.get("storages_goods_prime_cost_view_access") is not True:
                 fresh["buy"] = ""
             line.observed = review.snapshot(fresh)
@@ -344,7 +372,7 @@ def receive(run, api, perms, lines):
             line.created_good = True
             line.before = {"qty": "0"}
             write_line(line, "created", "Карточка создана. Ожидает приёмки.")
-            confirmed = item(api.read(created), run.company)
+            confirmed = item(api.read(created, after_write=True), run.company)
             if (
                 any(
                     key(confirmed.get(k), k) != key(line.new_item.get(k), k)
@@ -356,6 +384,10 @@ def receive(run, api, perms, lines):
             ):
                 raise YCError("Новая карточка отличается от запроса. Приёмка остановлена.", unknown=True)
             idx.items[created] = confirmed
+        except Stopped:
+            if not line.created_good:
+                write_line(line, "pending", "Остановлено до создания карточки")
+            raise
         except UserError as exc:
             write_line(
                 line,
@@ -370,7 +402,12 @@ def receive(run, api, perms, lines):
     guard(run)
     touch(run, "Отправляем один документ прихода в YCLIENTS")
     with transaction.atomic():
-        Run.objects.filter(pk=run.pk).update(submitting=True)
+        # Serialize the transition with cancel(). Only the first of these two actions may win.
+        current = Run.objects.select_for_update().get(pk=run.pk)
+        guard(run)
+        current.submitting = True
+        current.save(update_fields=["submitting"])
+        run.submitting = True
         run.lines.filter(selected=True).update(state="inflight", note="Проверяем приход")
     try:
         run.document, rows = api.receive(run.warehouse, run.invoice, lines, str(run.pk)[:12])
@@ -459,7 +496,7 @@ def clean():
         with transaction.atomic():
             locked = Run.objects.select_for_update().get(pk=r.pk)
             if locked.state in ("preparing", "review") and locked.expires <= now:
-                finish(locked, "expired", "Срок черновика истёк. Загрузите книгу ещё раз.")
+                expire(locked)
     for r in Run.objects.filter(state__in=["reading", "running"], updated__lt=now - timedelta(minutes=8))[
         :30
     ]:
@@ -487,9 +524,15 @@ def clean():
     AIRequest.objects.filter(created__lt=min(cutoff, now - timedelta(days=32))).delete()
     from .rollback import OPEN
 
-    for old in Run.objects.filter(finished__lt=cutoff, original__isnull=True).exclude(
-        rollbacks__state__in=OPEN
-    )[:25]:
+    # A long-lived source archive must not outlive the evidence that it was
+    # already reversed. Otherwise the history action could become available twice.
+    # Deleting the source clears the FK. A later sweep may then expire the reversal.
+    expired = (
+        Run.objects.filter(finished__lt=cutoff, original__isnull=True)
+        .exclude(rollbacks__state__in=OPEN)
+        .exclude(rollback_of__isnull=False, started__isnull=False)
+    )
+    for old in expired[:25]:
         with transaction.atomic():
             locked = Run.objects.select_for_update().filter(pk=old.pk).first()
             if locked and not locked.rollbacks.filter(state__in=OPEN).exists():

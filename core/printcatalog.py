@@ -112,7 +112,7 @@ def work():
     conn = snap.connection
     target = PrintCatalog.objects.filter(connection=conn, token=snap.token)
 
-    def guard():
+    def guard(*, after_write=False):
         if not target.filter(
             connection__state="active",
             connection__generation=snap.generation,
